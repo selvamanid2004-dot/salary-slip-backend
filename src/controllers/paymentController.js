@@ -13,7 +13,45 @@ const {
 } = require('../services/razorpayService');
 const InvoiceModel = require('../models/Invoice');
 const CompanyModel = require('../models/Company');
+const { waitForDatabaseReady, ensureInvoicePaymentColumns } = require('../config/initDb');
 const logger = require('../utils/logger');
+
+// Per-payment/order lock map to prevent concurrent webhook race conditions
+const inFlightPaymentLocks = new Map();
+
+function normalizeNotes(notes) {
+  if (!notes || typeof notes !== 'object' || Array.isArray(notes)) {
+    return {};
+  }
+  return notes;
+}
+
+/**
+ * Formats a Unix epoch timestamp (seconds) or Date into YYYY-MM-DD in IST (Asia/Kolkata).
+ */
+function formatPaymentDate(unixSeconds) {
+  const dateObj = unixSeconds ? new Date(Number(unixSeconds) * 1000) : new Date();
+  if (Number.isNaN(dateObj.getTime())) {
+    return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  }
+  return dateObj.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+}
+
+async function runWithPaymentLock(lockKey, task) {
+  if (!lockKey) {
+    return task();
+  }
+  const previous = inFlightPaymentLocks.get(lockKey) || Promise.resolve();
+  const current = previous.catch(() => {}).then(task);
+  inFlightPaymentLocks.set(lockKey, current);
+  try {
+    return await current;
+  } finally {
+    if (inFlightPaymentLocks.get(lockKey) === current) {
+      inFlightPaymentLocks.delete(lockKey);
+    }
+  }
+}
 
 class PaymentController {
   /**
@@ -114,97 +152,172 @@ class PaymentController {
   }
 
   /**
-   * Helper function: Generates and saves a full GST / Non-GST invoice from Razorpay payment details
+   * Helper function: Generates and saves a full GST / Non-GST invoice from Razorpay payment details.
+   * Ensures cold-start DB readiness, prevents duplicate invoices via lock + DB lookup,
+   * and enriches placeholder fields if a richer event (e.g. payment_link.paid) arrives after payment.captured.
    */
   static async createInvoiceFromPayment({
     orderId,
     paymentId,
+    paymentLinkId = '',
     paymentMethod = 'Online / Razorpay',
     amountPaid, // In INR
+    paymentDate, // Optional YYYY-MM-DD or Unix timestamp (seconds)
     customerData = {},
     serviceData = {},
     billType = 'gst'
   }) {
-    // Check if an invoice for this payment ID or order ID already exists
-    if (paymentId) {
-      const existing = await InvoiceModel.findByPaymentId(paymentId);
+    // Ensure database connection and schema migrations are ready (critical on Render cold-start webhooks)
+    await waitForDatabaseReady();
+    await ensureInvoicePaymentColumns();
+
+    const cleanPaymentId = paymentId ? String(paymentId).trim() : '';
+    const cleanOrderId = orderId ? String(orderId).trim() : '';
+    const lockKey = cleanPaymentId || cleanOrderId || null;
+
+    return runWithPaymentLock(lockKey, async () => {
+      // Check if an invoice for this payment ID or order ID already exists
+      const existing = await InvoiceModel.findByPaymentOrOrder(cleanPaymentId, cleanOrderId);
       if (existing) {
-        logger.info(`[PaymentController] Invoice already exists for payment ${paymentId} (#${existing.doc_number})`);
+        // Enrich generic/empty fields if a later event (e.g. payment_link.paid) carries richer details
+        const patch = {};
+        const incomingName = (customerData.clientName || customerData.name || '').trim();
+        if (incomingName && incomingName !== 'Valued Customer' && (!existing.client_name || existing.client_name === 'Valued Customer')) {
+          patch.client_name = incomingName;
+        }
+        const incomingFields = {
+          client_email: (customerData.clientEmail || customerData.email || '').trim(),
+          client_phone: (customerData.clientPhone || customerData.phone || '').trim(),
+          client_company: (customerData.clientCompany || customerData.company || '').trim(),
+          client_address: (customerData.clientAddress || customerData.address || '').trim(),
+          client_city: (customerData.clientCity || customerData.city || '').trim(),
+          client_state: (customerData.clientState || customerData.state || '').trim(),
+          client_pincode: (customerData.clientPincode || customerData.pincode || '').trim(),
+          client_gstin: (customerData.clientGstin || customerData.gstin || '').trim()
+        };
+        for (const [col, val] of Object.entries(incomingFields)) {
+          if (val && !existing[col]) {
+            patch[col] = val;
+          }
+        }
+        if (paymentLinkId && existing.notes && !existing.notes.includes(paymentLinkId)) {
+          patch.notes = `${existing.notes} | Payment Link ID: ${paymentLinkId}`;
+        }
+
+        const incomingTitle = (serviceData.serviceTitle || '').trim();
+        const existingItems = Array.isArray(existing.items) ? existing.items : [];
+        if (
+          incomingTitle &&
+          incomingTitle !== 'IT Professional Services' &&
+          incomingTitle !== 'IT Services & Software Solutions' &&
+          existingItems.length === 1 &&
+          (existingItems[0].service_title === 'IT Professional Services' || existingItems[0].service_title === 'IT Services & Software Solutions')
+        ) {
+          patch.items = [
+            {
+              ...existingItems[0],
+              service_title: incomingTitle,
+              description: serviceData.serviceDescription || existingItems[0].description
+            }
+          ];
+        }
+
+        if (Object.keys(patch).length > 0) {
+          const updated = await InvoiceModel.update(existing.id, patch);
+          logger.info(`[PaymentController] Enriched existing auto-invoice #${existing.doc_number} for payment ${cleanPaymentId || cleanOrderId}`);
+          return updated || existing;
+        }
+
+        logger.info(`[PaymentController] Invoice already exists for payment ${cleanPaymentId || cleanOrderId} (#${existing.doc_number})`);
         return existing;
       }
-    }
 
-    // 1. Fetch company profile snapshot
-    const company = await CompanyModel.get();
+      // 1. Fetch company profile snapshot
+      await CompanyModel.get();
 
-    // 2. Prepare line items and calculate tax
-    // For a GST bill where the customer paid a total amount (e.g., ₹11,800),
-    // Grand Total = ₹11,800.
-    // If GST rate is 18%, Subtotal = 11,800 / 1.18 = ₹10,000, Total GST = ₹1,800.
-    const isGst = billType === 'gst';
-    const gstRate = isGst ? 18.00 : 0.00;
-    const totalAmount = Number(amountPaid) || 0;
+      // 2. Prepare line items and calculate tax
+      // For a GST bill where the customer paid a total amount (e.g., ₹11,800),
+      // Grand Total = ₹11,800.
+      // If GST rate is 18%, Subtotal = 11,800 / 1.18 = ₹10,000, Total GST = ₹1,800.
+      const normalizedBillType = billType === 'non_gst' ? 'non_gst' : 'gst';
+      const isGst = normalizedBillType === 'gst';
+      const gstRate = isGst ? 18.00 : 0.00;
+      const totalAmount = Number(amountPaid) || 0;
 
-    let subtotal = totalAmount;
-    if (isGst && gstRate > 0) {
-      subtotal = Math.round((totalAmount / (1 + (gstRate / 100))) * 100) / 100;
-    }
-
-    const serviceTitle = serviceData.serviceTitle || 'IT Services & Software Solutions';
-    const serviceDescription = serviceData.serviceDescription || `Payment received via Razorpay (Payment ID: ${paymentId || 'N/A'})`;
-    const sacCode = serviceData.sacCode || '998314';
-
-    const items = [
-      {
-        id: 'item_1',
-        service_title: serviceTitle,
-        description: serviceDescription,
-        sac_code: sacCode,
-        qty: 1,
-        rate: subtotal,
-        amount: subtotal
+      let subtotal = totalAmount;
+      if (isGst && gstRate > 0) {
+        subtotal = Math.round((totalAmount / (1 + (gstRate / 100))) * 100) / 100;
       }
-    ];
 
-    const todayStr = new Date().toISOString().split('T')[0];
+      const serviceTitle = serviceData.serviceTitle || 'IT Services & Software Solutions';
+      const serviceDescription = serviceData.serviceDescription || `Payment received via Razorpay (Transaction ID: ${cleanPaymentId || 'N/A'})`;
+      const sacCode = serviceData.sacCode || (isGst ? '998314' : '');
 
-    // Build complete invoice payload
-    const invoicePayload = {
-      doc_type: 'invoice',
-      bill_type: isGst ? 'gst' : 'non_gst',
-      issue_date: todayStr,
-      due_date: todayStr,
-      status: 'paid', // Marked as paid because customer completed payment
+      const items = [
+        {
+          id: 'item_1',
+          service_title: serviceTitle,
+          description: serviceDescription,
+          sac_code: sacCode,
+          qty: 1,
+          rate: subtotal,
+          amount: subtotal
+        }
+      ];
 
-      // Customer details
-      client_name: customerData.clientName || customerData.name || 'Valued Customer',
-      client_company: customerData.clientCompany || customerData.company || '',
-      client_email: customerData.clientEmail || customerData.email || '',
-      client_phone: customerData.clientPhone || customerData.phone || '',
-      client_address: customerData.clientAddress || customerData.address || '',
-      client_city: customerData.clientCity || customerData.city || '',
-      client_state: customerData.clientState || customerData.state || '',
-      client_pincode: customerData.clientPincode || customerData.pincode || '',
-      client_gstin: customerData.clientGstin || customerData.gstin || '',
+      const issueDateStr = typeof paymentDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(paymentDate)
+        ? paymentDate
+        : formatPaymentDate(typeof paymentDate === 'number' ? paymentDate : undefined);
 
-      // Service items
-      items,
-      discount_rate: 0,
-      discount_amount: 0,
-      tax_type: isGst ? 'cgst_sgst' : 'none',
-      gst_rate: gstRate,
+      const noteParts = [
+        `Payment confirmed via ${paymentMethod || 'Razorpay'}.`,
+        `Transaction ID: ${cleanPaymentId || 'N/A'}`,
+        `Payment Date: ${issueDateStr}`
+      ];
+      if (paymentLinkId) {
+        noteParts.push(`Payment Link ID: ${paymentLinkId}`);
+      } else if (cleanOrderId) {
+        noteParts.push(`Order ID: ${cleanOrderId}`);
+      }
 
-      // Payment details
-      payment_id: paymentId || '',
-      order_id: orderId || '',
-      payment_method: paymentMethod || 'Razorpay Online',
+      // Build complete invoice payload
+      const invoicePayload = {
+        doc_type: 'invoice',
+        bill_type: normalizedBillType,
+        issue_date: issueDateStr,
+        due_date: issueDateStr,
+        status: 'paid', // Marked as paid because customer completed payment
 
-      notes: `Payment confirmed via Razorpay. Transaction ID: ${paymentId || 'N/A'}`
-    };
+        // Customer details
+        client_name: (customerData.clientName || customerData.name || '').trim() || 'Valued Customer',
+        client_company: (customerData.clientCompany || customerData.company || '').trim(),
+        client_email: (customerData.clientEmail || customerData.email || '').trim(),
+        client_phone: (customerData.clientPhone || customerData.phone || '').trim(),
+        client_address: (customerData.clientAddress || customerData.address || '').trim(),
+        client_city: (customerData.clientCity || customerData.city || '').trim(),
+        client_state: (customerData.clientState || customerData.state || '').trim(),
+        client_pincode: (customerData.clientPincode || customerData.pincode || '').trim(),
+        client_gstin: (customerData.clientGstin || customerData.gstin || '').trim(),
 
-    const newInvoice = await InvoiceModel.create(invoicePayload);
-    logger.info(`[PaymentController] Successfully created auto-invoice #${newInvoice.doc_number} for payment ${paymentId}`);
-    return newInvoice;
+        // Service items
+        items,
+        discount_rate: 0,
+        discount_amount: 0,
+        tax_type: isGst ? 'cgst_sgst' : 'none',
+        gst_rate: gstRate,
+
+        // Payment details
+        payment_id: cleanPaymentId || null,
+        order_id: cleanOrderId || null,
+        payment_method: paymentMethod || 'Razorpay Online',
+
+        notes: noteParts.join(' | ')
+      };
+
+      const newInvoice = await InvoiceModel.create(invoicePayload);
+      logger.info(`[PaymentController] Successfully created auto-invoice #${newInvoice.doc_number} for payment ${cleanPaymentId || cleanOrderId}`);
+      return newInvoice;
+    });
   }
 
   /**
@@ -244,11 +357,15 @@ class PaymentController {
       // Fetch verified payment from Razorpay API
       let paymentMethod = 'Razorpay';
       let verifiedAmount = amount;
+      let paymentCreatedAt = null;
       const paymentInfo = await fetchPaymentDetails(razorpay_payment_id);
       if (paymentInfo) {
         paymentMethod = paymentInfo.method ? `Razorpay (${paymentInfo.method.toUpperCase()})` : 'Razorpay';
         if (paymentInfo.amount) {
           verifiedAmount = paymentInfo.amount / 100;
+        }
+        if (paymentInfo.created_at) {
+          paymentCreatedAt = paymentInfo.created_at;
         }
       }
 
@@ -258,6 +375,7 @@ class PaymentController {
         paymentId: razorpay_payment_id,
         paymentMethod,
         amountPaid: verifiedAmount,
+        paymentDate: paymentCreatedAt,
         customerData,
         serviceData,
         billType
@@ -299,7 +417,7 @@ class PaymentController {
         }
       }
 
-      const event = req.body.event;
+      const event = req.body?.event;
       logger.info(`[PaymentController] Received Razorpay Webhook: ${event}`);
 
       // Handle payment capture, order paid, or payment link paid events
@@ -308,74 +426,126 @@ class PaymentController {
         event === 'order.paid' ||
         event === 'payment_link.paid'
       ) {
-        // Razorpay sends payment entity in payload.payment.entity, or payment_link in payload.payment_link.entity
         const payment = req.body.payload?.payment?.entity;
+        const orderEntity = req.body.payload?.order?.entity;
         const paymentLink = req.body.payload?.payment_link?.entity;
 
-        // Payment ID may come from payment entity or payment link
-        const paymentId = payment?.id || paymentLink?.payment_id || `pl_${paymentLink?.id || Date.now()}`;
-        const orderId = payment?.order_id || paymentLink?.order_id || paymentLink?.id || '';
-        const amountPaid = payment?.amount ? (payment.amount / 100) : (paymentLink?.amount_paid ? paymentLink.amount_paid / 100 : 0);
+        // Extract IDs reliably across all 3 event shapes
+        const paymentId =
+          payment?.id ||
+          paymentLink?.payment_id ||
+          paymentLink?.payments?.[0]?.payment_id ||
+          (paymentLink?.id ? `plink_${paymentLink.id}` : '');
 
-        const notes = payment?.notes || paymentLink?.notes || {};
+        const orderId =
+          payment?.order_id ||
+          orderEntity?.id ||
+          paymentLink?.order_id ||
+          paymentLink?.id ||
+          '';
 
-        // Extract customer details from payment or payment link
-        const customerName =
-          notes.clientName ||
-          notes.customer_name ||
-          paymentLink?.customer?.name ||
-          payment?.email?.split('@')[0] ||
-          'Valued Customer';
+        const amountInPaise =
+          payment?.amount ??
+          paymentLink?.amount_paid ??
+          paymentLink?.amount ??
+          orderEntity?.amount_paid ??
+          orderEntity?.amount ??
+          0;
+        const amountPaid = Number(amountInPaise) / 100;
 
+        // Merge notes safely so empty {} / [] in payment.notes does not hide paymentLink.notes or order.notes
+        const notes = {
+          ...normalizeNotes(orderEntity?.notes),
+          ...normalizeNotes(paymentLink?.notes),
+          ...normalizeNotes(payment?.notes)
+        };
+
+        // Extract customer details from notes, payment_link, or payment entity
         const customerEmail =
           payment?.email ||
           paymentLink?.customer?.email ||
           notes.clientEmail ||
+          notes.client_email ||
+          notes.email ||
           '';
 
         const customerPhone =
           payment?.contact ||
           paymentLink?.customer?.contact ||
           notes.clientPhone ||
+          notes.client_phone ||
+          notes.phone ||
           '';
 
-        const serviceDescription =
-          paymentLink?.description ||
-          notes.serviceDescription ||
-          `Payment received via Razorpay Payment Link (${paymentId})`;
+        const customerName =
+          notes.clientName ||
+          notes.client_name ||
+          notes.customer_name ||
+          notes.name ||
+          paymentLink?.customer?.name ||
+          (customerEmail ? customerEmail.split('@')[0] : '') ||
+          'Valued Customer';
 
         const serviceTitle =
           notes.serviceTitle ||
+          notes.service_title ||
           paymentLink?.description ||
+          payment?.description ||
           'IT Professional Services';
 
-        await PaymentController.createInvoiceFromPayment({
+        const serviceDescription =
+          notes.serviceDescription ||
+          notes.service_description ||
+          paymentLink?.description ||
+          payment?.description ||
+          `Payment received via Razorpay Payment Link (${paymentId || orderId})`;
+
+        const paymentTimestamp =
+          payment?.created_at ||
+          paymentLink?.updated_at ||
+          orderEntity?.created_at ||
+          req.body?.created_at;
+
+        const billType = (notes.billType || notes.bill_type || 'gst').toLowerCase() === 'non_gst'
+          ? 'non_gst'
+          : 'gst';
+
+        const invoice = await PaymentController.createInvoiceFromPayment({
           orderId,
           paymentId,
+          paymentLinkId: paymentLink?.id || '',
           paymentMethod: payment?.method ? `Razorpay (${payment.method.toUpperCase()})` : 'Razorpay Payment Link',
           amountPaid,
+          paymentDate: paymentTimestamp,
           customerData: {
             clientName: customerName,
-            clientCompany: notes.clientCompany || notes.company || '',
+            clientCompany: notes.clientCompany || notes.client_company || notes.company || '',
             clientEmail: customerEmail,
             clientPhone: customerPhone,
-            clientAddress: notes.clientAddress || notes.address || '',
-            clientCity: notes.clientCity || notes.city || '',
-            clientPincode: notes.clientPincode || notes.pincode || '',
-            clientGstin: notes.clientGstin || notes.gstin || ''
+            clientAddress: notes.clientAddress || notes.client_address || notes.address || '',
+            clientCity: notes.clientCity || notes.client_city || notes.city || '',
+            clientState: notes.clientState || notes.client_state || notes.state || '',
+            clientPincode: notes.clientPincode || notes.client_pincode || notes.pincode || '',
+            clientGstin: notes.clientGstin || notes.client_gstin || notes.gstin || ''
           },
           serviceData: {
-            serviceTitle: serviceTitle,
-            serviceDescription: serviceDescription,
-            sacCode: notes.sacCode || '998314'
+            serviceTitle,
+            serviceDescription,
+            sacCode: notes.sacCode || notes.sac_code || '998314'
           },
-          billType: notes.billType || 'gst'
+          billType
+        });
+
+        return res.json({
+          status: 'ok',
+          invoiceId: invoice?.id,
+          docNumber: invoice?.doc_number
         });
       }
 
       return res.json({ status: 'ok' });
     } catch (err) {
-      logger.error(`[PaymentController] Webhook processing error: ${err.message}`);
+      logger.error(`[PaymentController] Webhook processing error: ${err.message}`, { stack: err.stack });
       return res.status(500).json({ error: err.message });
     }
   }

@@ -74,13 +74,17 @@ function verifyPaymentSignature({ order_id, payment_id, signature }) {
  */
 function verifyWebhookSignature(rawBody, signature, secret) {
   const webhookSecret = secret || process.env.RAZORPAY_WEBHOOK_SECRET;
-  if (!webhookSecret) return false;
+  if (!webhookSecret || !signature || !rawBody) return false;
 
   const hmac = crypto.createHmac('sha256', webhookSecret);
   hmac.update(rawBody);
   const expectedSignature = hmac.digest('hex');
 
-  return expectedSignature === signature;
+  const sigStr = String(signature).trim();
+  if (expectedSignature.length !== sigStr.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(Buffer.from(expectedSignature, 'utf8'), Buffer.from(sigStr, 'utf8'));
 }
 
 /**

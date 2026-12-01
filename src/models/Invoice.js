@@ -223,15 +223,19 @@ class InvoiceModel {
       notes: data.notes || '',
       terms: data.terms || '',
       converted_from_id: data.converted_from_id || null,
-      payment_id: data.payment_id || null,
-      order_id: data.order_id || null,
-      payment_method: data.payment_method || null,
+      payment_id: data.payment_id ? String(data.payment_id).trim() : null,
+      order_id: data.order_id ? String(data.order_id).trim() : null,
+      payment_method: data.payment_method ? String(data.payment_method).trim() : null,
       created_at: new Date().toISOString()
     };
 
     const isMock = !getDbStatus().isMySQL;
     if (isMock) {
       if (!inMemoryStore.invoices) inMemoryStore.invoices = [];
+      if (newRecord.payment_id) {
+        const existingMock = inMemoryStore.invoices.find(i => i.payment_id === newRecord.payment_id);
+        if (existingMock) return existingMock;
+      }
       const newId = inMemoryStore.invoices.length > 0
         ? Math.max(...inMemoryStore.invoices.map(i => i.id)) + 1
         : 1;
@@ -253,21 +257,38 @@ class InvoiceModel {
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
 
-    const params = [
-      newRecord.doc_type, newRecord.doc_number, newRecord.bill_type, newRecord.issue_date, newRecord.due_date, newRecord.status,
-      newRecord.client_name, newRecord.client_company, newRecord.client_email, newRecord.client_phone, newRecord.client_address,
-      newRecord.client_city, newRecord.client_state, newRecord.client_pincode, newRecord.client_gstin,
-      newRecord.company_name, newRecord.company_address, newRecord.company_phone, newRecord.company_email, newRecord.company_gstin,
-      newRecord.company_pan, newRecord.company_logo,
-      newRecord.bank_name, newRecord.bank_account_no, newRecord.bank_ifsc, newRecord.bank_branch, newRecord.bank_account_holder, newRecord.bank_upi_id,
-      JSON.stringify(newRecord.items), newRecord.subtotal, newRecord.discount_rate, newRecord.discount_amount, newRecord.tax_type, newRecord.gst_rate,
-      newRecord.cgst_amount, newRecord.sgst_amount, newRecord.igst_amount, newRecord.total_tax, newRecord.grand_total, newRecord.grand_total_in_words,
-      newRecord.currency_symbol, newRecord.notes, newRecord.terms, newRecord.converted_from_id,
-      newRecord.payment_id, newRecord.order_id, newRecord.payment_method
-    ];
+    // Retry doc_number collision up to 3 times if concurrent invoices generate the same sequence
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const params = [
+        newRecord.doc_type, newRecord.doc_number, newRecord.bill_type, newRecord.issue_date, newRecord.due_date, newRecord.status,
+        newRecord.client_name, newRecord.client_company, newRecord.client_email, newRecord.client_phone, newRecord.client_address,
+        newRecord.client_city, newRecord.client_state, newRecord.client_pincode, newRecord.client_gstin,
+        newRecord.company_name, newRecord.company_address, newRecord.company_phone, newRecord.company_email, newRecord.company_gstin,
+        newRecord.company_pan, newRecord.company_logo,
+        newRecord.bank_name, newRecord.bank_account_no, newRecord.bank_ifsc, newRecord.bank_branch, newRecord.bank_account_holder, newRecord.bank_upi_id,
+        JSON.stringify(newRecord.items), newRecord.subtotal, newRecord.discount_rate, newRecord.discount_amount, newRecord.tax_type, newRecord.gst_rate,
+        newRecord.cgst_amount, newRecord.sgst_amount, newRecord.igst_amount, newRecord.total_tax, newRecord.grand_total, newRecord.grand_total_in_words,
+        newRecord.currency_symbol, newRecord.notes, newRecord.terms, newRecord.converted_from_id,
+        newRecord.payment_id, newRecord.order_id, newRecord.payment_method
+      ];
 
-    const result = await query(insertSql, params);
-    return this.getById(result.insertId);
+      try {
+        const result = await query(insertSql, params);
+        return this.getById(result.insertId);
+      } catch (err) {
+        if (err.code === 'ER_DUP_ENTRY') {
+          if (newRecord.payment_id && err.message && err.message.includes('uniq_payment_id')) {
+            const existing = await this.findByPaymentId(newRecord.payment_id);
+            if (existing) return existing;
+          }
+          if (!data.doc_number && attempt < 3) {
+            newRecord.doc_number = await this.getNextNumber(docType);
+            continue;
+          }
+        }
+        throw err;
+      }
+    }
   }
 
   /**
@@ -358,11 +379,13 @@ class InvoiceModel {
    */
   static async findByPaymentId(paymentId) {
     if (!paymentId) return null;
+    const cleanId = String(paymentId).trim();
+    if (!cleanId) return null;
     const isMock = !getDbStatus().isMySQL;
     if (isMock) {
-      return (inMemoryStore.invoices || []).find(i => i.payment_id === paymentId) || null;
+      return (inMemoryStore.invoices || []).find(i => i.payment_id === cleanId) || null;
     }
-    const rows = await query('SELECT * FROM `invoices` WHERE `payment_id` = ? LIMIT 1', [paymentId]);
+    const rows = await query('SELECT * FROM `invoices` WHERE `payment_id` = ? LIMIT 1', [cleanId]);
     if (rows && rows.length > 0) {
       const doc = rows[0];
       if (typeof doc.items === 'string') {
@@ -373,6 +396,47 @@ class InvoiceModel {
         }
       }
       return doc;
+    }
+    return null;
+  }
+
+  /**
+   * Finds an invoice by Razorpay order_id or payment_link id
+   */
+  static async findByOrderId(orderId) {
+    if (!orderId) return null;
+    const cleanId = String(orderId).trim();
+    if (!cleanId) return null;
+    const isMock = !getDbStatus().isMySQL;
+    if (isMock) {
+      return (inMemoryStore.invoices || []).find(i => i.order_id === cleanId) || null;
+    }
+    const rows = await query('SELECT * FROM `invoices` WHERE `order_id` = ? LIMIT 1', [cleanId]);
+    if (rows && rows.length > 0) {
+      const doc = rows[0];
+      if (typeof doc.items === 'string') {
+        try {
+          doc.items = JSON.parse(doc.items);
+        } catch {
+          doc.items = [];
+        }
+      }
+      return doc;
+    }
+    return null;
+  }
+
+  /**
+   * Finds an invoice by payment_id or order_id to guarantee zero duplicate auto-invoices
+   */
+  static async findByPaymentOrOrder(paymentId, orderId) {
+    if (paymentId) {
+      const byPay = await this.findByPaymentId(paymentId);
+      if (byPay) return byPay;
+    }
+    if (orderId) {
+      const byOrd = await this.findByOrderId(orderId);
+      if (byOrd) return byOrd;
     }
     return null;
   }
@@ -410,7 +474,10 @@ class InvoiceModel {
       doc_number: nextInvoiceNumber,
       issue_date: new Date().toISOString().split('T')[0],
       status: 'unpaid',
-      converted_from_id: quote.id
+      converted_from_id: quote.id,
+      payment_id: null,
+      order_id: null,
+      payment_method: null
     };
 
     const newInvoice = await this.create(invoiceData);

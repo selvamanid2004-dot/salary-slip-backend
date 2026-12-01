@@ -400,7 +400,80 @@ const seedPayrolls = [
   }
 ];
 
-async function initializeDatabase() {
+let initPromise = null;
+let invoicePaymentColsChecked = false;
+
+/**
+ * Ensures Razorpay payment tracking columns exist on the invoices table.
+ * Prevents crashes when schema_initialized was set before payment columns were added.
+ */
+async function ensureInvoicePaymentColumns() {
+  if (invoicePaymentColsChecked) return;
+  const dbStatus = require('./database').getDbStatus();
+  if (!dbStatus.isMySQL) return;
+
+  try {
+    const cols = await query('SHOW COLUMNS FROM `invoices`');
+    const colNames = new Set((cols || []).map(c => c.Field));
+
+    const alterParts = [];
+    if (!colNames.has('payment_id')) {
+      alterParts.push('ADD COLUMN `payment_id` VARCHAR(100) DEFAULT NULL');
+    }
+    if (!colNames.has('order_id')) {
+      alterParts.push('ADD COLUMN `order_id` VARCHAR(100) DEFAULT NULL');
+    }
+    if (!colNames.has('payment_method')) {
+      alterParts.push('ADD COLUMN `payment_method` VARCHAR(100) DEFAULT NULL');
+    }
+
+    if (alterParts.length > 0) {
+      await query(`ALTER TABLE \`invoices\` ${alterParts.join(', ')}`);
+      logger.info(`[MySQL] Added payment tracking columns to invoices table: ${alterParts.length} column(s).`);
+    }
+
+    // Ensure non-empty duplicate protection and lookup indexes
+    const indexes = await query('SHOW INDEX FROM `invoices`');
+    const indexNames = new Set((indexes || []).map(i => i.Key_name));
+
+    if (!indexNames.has('uniq_payment_id')) {
+      try {
+        await query('UPDATE `invoices` SET `payment_id` = NULL WHERE `payment_id` = ""');
+        await query('ALTER TABLE `invoices` ADD UNIQUE KEY `uniq_payment_id` (`payment_id`)');
+        logger.info('[MySQL] Added unique index uniq_payment_id on invoices table.');
+      } catch (idxErr) {
+        logger.warn(`[MySQL] Note adding uniq_payment_id index: ${idxErr.message}`);
+      }
+    }
+
+    if (!indexNames.has('idx_order_id')) {
+      try {
+        await query('ALTER TABLE `invoices` ADD INDEX `idx_order_id` (`order_id`)');
+      } catch (idxErr) {
+        logger.debug(`[MySQL] Note adding idx_order_id index: ${idxErr.message}`);
+      }
+    }
+
+    invoicePaymentColsChecked = true;
+  } catch (err) {
+    logger.warn(`[MySQL] ensureInvoicePaymentColumns check failed: ${err.message}`);
+  }
+}
+
+async function waitForDatabaseReady() {
+  if (initPromise) {
+    return initPromise;
+  }
+  return initializeDatabase();
+}
+
+function initializeDatabase() {
+  if (initPromise) return initPromise;
+  initPromise = _runInitializeDatabase();
+  return initPromise;
+}
+
+async function _runInitializeDatabase() {
   const isConnected = await initDatabasePool();
 
   // Populate In-Memory Store for immediate availability
@@ -449,6 +522,14 @@ async function initializeDatabase() {
     const isSchemaReady = await isMetaSet('schema_initialized');
     if (isSchemaReady) {
       await sessionService.ensureSessionTable();
+      if (!(await isMetaSet('invoice_payment_cols_v1'))) {
+        await ensureInvoicePaymentColumns();
+        if (invoicePaymentColsChecked) {
+          await setMeta('invoice_payment_cols_v1', 'true');
+        }
+      } else {
+        invoicePaymentColsChecked = true;
+      }
       logger.info('[MySQL] Schema already initialized. Instant startup completed.');
       return;
     }
@@ -614,6 +695,10 @@ async function initializeDatabase() {
     }
 
     await setMeta('schema_initialized', 'true');
+    await ensureInvoicePaymentColumns();
+    if (invoicePaymentColsChecked) {
+      await setMeta('invoice_payment_cols_v1', 'true');
+    }
 
   } catch (err) {
     logger.error(`[MySQL] Initialization error: ${err.message}`, { stack: err.stack });
@@ -629,6 +714,8 @@ if (require.main === module) {
 
 module.exports = {
   initializeDatabase,
+  waitForDatabaseReady,
+  ensureInvoicePaymentColumns,
   seedCompany,
   seedEmployees,
   seedPayrolls,
