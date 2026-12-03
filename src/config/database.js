@@ -26,8 +26,7 @@ const inMemoryStore = {
   payrolls: [],
   admin_auth: [],
   invoices: [],
-  vendors: [],
-  vendor_payments: []
+  vendor_payment_records: []
 };
 
 /**
