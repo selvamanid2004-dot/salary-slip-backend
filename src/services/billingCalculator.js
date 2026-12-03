@@ -70,6 +70,60 @@ const IT_SERVICES_CATALOG = [
   }
 ];
 
+// Predefined Products Catalog with standard HSN/SAC codes
+const PRODUCTS_CATALOG = [
+  {
+    title: 'Software License (Annual)',
+    sac_code: '997331',
+    description: 'Annual commercial software subscription and usage license.'
+  },
+  {
+    title: 'Domain Name Registration',
+    sac_code: '998319',
+    description: 'Domain name registration, DNS configuration, and annual renewal.'
+  },
+  {
+    title: 'SSL Security Certificate',
+    sac_code: '998319',
+    description: 'DV/OV/EV SSL/TLS encryption certificate installation and renewal.'
+  },
+  {
+    title: 'Cloud Web Hosting Plan',
+    sac_code: '998315',
+    description: 'Managed cloud hosting environment with SSL, automated backups, and monitoring.'
+  },
+  {
+    title: 'Business Email Suite',
+    sac_code: '998315',
+    description: 'Professional custom-domain business email accounts and collaboration suite.'
+  },
+  {
+    title: 'Enterprise Workstation / Laptop',
+    sac_code: '8471',
+    description: 'Business-grade laptop/desktop hardware unit with OS setup.'
+  },
+  {
+    title: 'Networking Router / Firewall',
+    sac_code: '8517',
+    description: 'Enterprise-grade router, switch, or hardware firewall appliance.'
+  },
+  {
+    title: 'Biometric Attendance Device',
+    sac_code: '8543',
+    description: 'Fingerprint / face recognition attendance and access control terminal.'
+  },
+  {
+    title: 'POS Billing Terminal',
+    sac_code: '8470',
+    description: 'Point-of-sale billing terminal and thermal receipt printer hardware.'
+  },
+  {
+    title: 'Antivirus & Endpoint Security',
+    sac_code: '8523',
+    description: 'Managed endpoint security and threat protection license.'
+  }
+];
+
 /**
  * Calculates all totals, taxes, and amounts in words for an invoice or quotation
  * @param {Object} data 
@@ -79,21 +133,28 @@ function calculateInvoiceFinancials(data) {
   const billType = data.bill_type === 'non_gst' ? 'non_gst' : 'gst';
   const rawItems = Array.isArray(data.items) ? data.items : [];
 
-  // Normalize items
+  // Normalize items (supports both services and products, predefined or manually entered)
   let subtotal = 0;
   const items = rawItems.map((item, index) => {
+    const itemType = item.item_type === 'product' ? 'product' : 'service';
     const qty = Math.max(0, parseFloat(item.qty !== undefined && item.qty !== '' ? item.qty : 1) || 0);
     const rate = Math.max(0, parseFloat(item.rate !== undefined ? item.rate : (item.charge ?? 0)) || 0);
     const amount = Math.round((qty * rate) * 100) / 100;
     subtotal += amount;
 
+    const defaultTitle = itemType === 'product' ? 'Product' : 'IT Service';
+    const defaultCode = billType === 'gst' && itemType === 'service' ? '998314' : '';
+
     return {
       id: item.id || index + 1,
-      service_title: (item.service_title || item.title || 'IT Service').trim(),
+      item_type: itemType,
+      service_title: (item.service_title || item.title || item.product_name || defaultTitle).trim(),
       description: (item.description || '').trim(),
-      sac_code: item.sac_code || (billType === 'gst' ? '998314' : ''),
+      sac_code: item.sac_code !== undefined && item.sac_code !== null && String(item.sac_code).trim() !== ''
+        ? String(item.sac_code).trim()
+        : defaultCode,
       qty,
-      unit: item.unit || 'Service',
+      unit: item.unit || (itemType === 'product' ? 'Unit' : 'Service'),
       rate,
       amount
     };
@@ -165,6 +226,7 @@ function calculateInvoiceFinancials(data) {
 
 module.exports = {
   IT_SERVICES_CATALOG,
+  PRODUCTS_CATALOG,
   calculateInvoiceFinancials
 };
 

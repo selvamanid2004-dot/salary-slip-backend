@@ -79,7 +79,7 @@ class InvoiceController {
       if (!items || !Array.isArray(items) || items.length === 0) {
         return res.status(400).json({
           success: false,
-          message: 'At least one IT service line item is required.'
+          message: 'At least one service or product line item is required.'
         });
       }
 

@@ -57,6 +57,54 @@ function generateInvoiceHtml(invoice, company) {
     }
   }
 
+  const serviceItems = items.filter(it => it.item_type !== 'product');
+  const productItems = items.filter(it => it.item_type === 'product');
+  const hasServices = serviceItems.length > 0;
+  const hasProducts = productItems.length > 0;
+  const billingSectionTitle = hasServices && hasProducts
+    ? 'Services & Products Billing'
+    : (hasProducts ? 'Products Billing' : 'IT Services Billing');
+
+  const renderItemsTable = (sectionItems, kind, showSectionHeading) => {
+    if (!sectionItems || sectionItems.length === 0) return '';
+    const isProduct = kind === 'product';
+    const headingText = isProduct ? 'Products' : 'IT Services';
+    const descHeader = isProduct ? 'Product Description' : 'Service Description';
+    const codeHeader = isProduct ? 'HSN / SAC Code' : 'SAC Code';
+    const rateHeader = isProduct ? 'Price' : 'Charge';
+
+    return `
+      ${showSectionHeading ? `<div class="section-label" style="margin-bottom: 6px;">${headingText}</div>` : ''}
+      <table class="items-table">
+        <thead>
+          <tr>
+            <th style="width: 6%;" class="text-center">#</th>
+            <th style="width: ${isGst ? '48%' : '58%'};">${descHeader}</th>
+            ${isGst ? `<th style="width: 12%;" class="text-center">${codeHeader}</th>` : ''}
+            <th style="width: 10%;" class="text-center">Qty</th>
+            <th style="width: 12%;" class="text-right">${rateHeader}</th>
+            <th style="width: 14%;" class="text-right">Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${sectionItems.map((item, idx) => `
+            <tr>
+              <td class="text-center" style="color: #4b5563;">${idx + 1}</td>
+              <td>
+                <div class="service-name">${escapeHtml(item.service_title || item.product_name || item.title)}</div>
+                ${item.description ? `<div class="service-desc">${escapeHtml(item.description)}</div>` : ''}
+              </td>
+              ${isGst ? `<td class="text-center"><span class="sac-badge">${escapeHtml(item.sac_code || (isProduct ? '—' : '998314'))}</span></td>` : ''}
+              <td class="text-center">${item.qty || 1}</td>
+              <td class="text-right">${formatCurrency(item.rate || 0, currencySymbol)}</td>
+              <td class="text-right" style="font-weight: 700; color: #111827;">${formatCurrency(item.amount || 0, currencySymbol)}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    `;
+  };
+
   // Fallbacks for Company info (Registered & Corporate Address, PAN removed)
   const compName = invoice.company_name || company?.company_name || 'Apex Global Technologies Ltd.';
   const compTagline = company?.tagline || '';
@@ -533,45 +581,24 @@ function generateInvoiceHtml(invoice, company) {
           </div>
         </td>
         <td class="bank-quick-box">
-          <div class="section-label">IT Services Billing</div>
+          <div class="section-label">${billingSectionTitle}</div>
           <div style="font-size: 13px; color: #374151; line-height: 1.55;">
-            <div><strong>Billing Type:</strong> ${isGst ? 'GST Invoice' : 'Non-GST Service Bill'}</div>
+            <div><strong>Billing Type:</strong> ${isGst ? 'GST Invoice' : 'Non-GST Bill'}</div>
             <div><strong>Currency:</strong> ${escapeHtml(currencySymbol)} INR</div>
-            ${isGst ? `<div><strong>SAC Code:</strong> 9983 (IT Services)</div>` : ''}
+            ${isGst ? (hasServices && hasProducts
+              ? `<div><strong>Category:</strong> IT Services & Products</div>`
+              : hasProducts
+                ? `<div><strong>Category:</strong> Product Supply</div>`
+                : `<div><strong>SAC Code:</strong> 9983 (IT Services)</div>`) : ''}
             ${cleanedNotes ? `<div style="margin-top: 8px; font-style: italic; color: #4b5563; border-top: 1px dashed #d1d5db; padding-top: 6px;">"${escapeHtml(cleanedNotes)}"</div>` : ''}
           </div>
         </td>
       </tr>
     </table>
 
-    <!-- Services Table -->
-    <table class="items-table">
-      <thead>
-        <tr>
-          <th style="width: 6%;" class="text-center">#</th>
-          <th style="width: ${isGst ? '48%' : '58%'};">Service Description</th>
-          ${isGst ? `<th style="width: 12%;" class="text-center">SAC Code</th>` : ''}
-          <th style="width: 10%;" class="text-center">Qty</th>
-          <th style="width: 12%;" class="text-right">Charge</th>
-          <th style="width: 14%;" class="text-right">Total</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${items.map((item, idx) => `
-          <tr>
-            <td class="text-center" style="color: #4b5563;">${idx + 1}</td>
-            <td>
-              <div class="service-name">${escapeHtml(item.service_title)}</div>
-              ${item.description ? `<div class="service-desc">${escapeHtml(item.description)}</div>` : ''}
-            </td>
-            ${isGst ? `<td class="text-center"><span class="sac-badge">${escapeHtml(item.sac_code || '998314')}</span></td>` : ''}
-            <td class="text-center">${item.qty || 1}</td>
-            <td class="text-right">${formatCurrency(item.rate || 0, currencySymbol)}</td>
-            <td class="text-right" style="font-weight: 700; color: #111827;">${formatCurrency(item.amount || 0, currencySymbol)}</td>
-          </tr>
-        `).join('')}
-      </tbody>
-    </table>
+    <!-- Services & Products Tables -->
+    ${renderItemsTable(serviceItems, 'service', hasServices && hasProducts)}
+    ${renderItemsTable(productItems, 'product', hasServices && hasProducts)}
 
     <!-- Financials & Bank Details -->
     <table class="bottom-section">
