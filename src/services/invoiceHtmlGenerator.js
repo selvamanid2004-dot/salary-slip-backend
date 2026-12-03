@@ -616,16 +616,16 @@ function generateInvoiceHtml(invoice, company) {
             ${isGst ? `
               ${invoice.tax_type === 'igst' ? `
                 <tr>
-                  <td class="totals-label">IGST (${invoice.gst_rate || 18}%):</td>
-                  <td class="totals-val">${formatCurrency(invoice.igst_amount || invoice.total_tax || 0, currencySymbol)}</td>
+                  <td class="totals-label">IGST (${invoice.gst_rate ?? 18}%):</td>
+                  <td class="totals-val">${formatCurrency(invoice.igst_amount ?? invoice.total_tax ?? 0, currencySymbol)}</td>
                 </tr>
               ` : `
                 <tr>
-                  <td class="totals-label">CGST (${(invoice.gst_rate || 18) / 2}%):</td>
+                  <td class="totals-label">CGST (${(invoice.gst_rate ?? 18) / 2}%):</td>
                   <td class="totals-val">${formatCurrency(invoice.cgst_amount || 0, currencySymbol)}</td>
                 </tr>
                 <tr>
-                  <td class="totals-label">SGST (${(invoice.gst_rate || 18) / 2}%):</td>
+                  <td class="totals-label">SGST (${(invoice.gst_rate ?? 18) / 2}%):</td>
                   <td class="totals-val">${formatCurrency(invoice.sgst_amount || 0, currencySymbol)}</td>
                 </tr>
               `}

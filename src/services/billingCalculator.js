@@ -82,8 +82,8 @@ function calculateInvoiceFinancials(data) {
   // Normalize items
   let subtotal = 0;
   const items = rawItems.map((item, index) => {
-    const qty = Math.max(1, parseFloat(item.qty || 1));
-    const rate = Math.max(0, parseFloat(item.rate || item.charge || 0));
+    const qty = Math.max(0, parseFloat(item.qty !== undefined && item.qty !== '' ? item.qty : 1) || 0);
+    const rate = Math.max(0, parseFloat(item.rate !== undefined ? item.rate : (item.charge ?? 0)) || 0);
     const amount = Math.round((qty * rate) * 100) / 100;
     subtotal += amount;
 
@@ -121,7 +121,10 @@ function calculateInvoiceFinancials(data) {
   let totalTax = 0;
 
   if (billType === 'gst') {
-    gstRate = parseFloat(data.gst_rate !== undefined ? data.gst_rate : 18);
+    const parsedRate = parseFloat(data.gst_rate);
+    gstRate = (data.gst_rate !== undefined && data.gst_rate !== null && data.gst_rate !== '' && !Number.isNaN(parsedRate))
+      ? parsedRate
+      : 18;
     // Determine tax structure: intra-state (cgst + sgst) or inter-state (igst)
     // Default to intra-state unless specified as igst or client state differs from company state
     const requestedTaxType = data.tax_type;
