@@ -16,10 +16,14 @@ class CompanyModel {
     }
 
     if (company) {
-      const addr = company.address || [company.address_line1, company.address_line2, company.city, company.state, company.postal_code].filter(Boolean).join(', ');
+      const legacyAddr = [company.address_line1, company.address_line2, company.city, company.state, company.postal_code].filter(Boolean).join(', ');
+      const regAddr = company.registered_address || company.address || legacyAddr;
+      const corpAddr = company.corporate_address || '';
       return {
         ...company,
-        address: addr,
+        registered_address: regAddr,
+        corporate_address: corpAddr,
+        address: regAddr,
         mobile_number: company.mobile_number || company.phone || ''
       };
     }
@@ -29,25 +33,35 @@ class CompanyModel {
 
   static async update(data) {
     const existing = await this.get();
+    const regAddress = data.registered_address !== undefined
+      ? String(data.registered_address || '').trim()
+      : (data.address !== undefined ? String(data.address || '').trim() : (existing?.registered_address || existing?.address_line1 || ''));
+    const corpAddress = data.corporate_address !== undefined
+      ? String(data.corporate_address || '').trim()
+      : (existing?.corporate_address || '');
+    const line1Safe = (data.address_line1 !== undefined ? String(data.address_line1 || '') : regAddress).substring(0, 255);
+
     if (!existing) {
       const insertSql = `
         INSERT INTO \`company_profile\` (
           company_name, tagline, address_line1, address_line2, city, state, postal_code,
           country, email, phone, website, pan_number, gst_number, currency_symbol, currency_code,
           authorized_signatory_name, authorized_signatory_title, logo_url,
-          bank_name, bank_account_no, bank_ifsc_code, bank_branch, bank_account_holder, bank_upi_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          bank_name, bank_account_no, bank_ifsc_code, bank_branch, bank_account_holder, bank_upi_id,
+          registered_address, corporate_address
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `;
-      const result = await query(insertSql, [
-        data.company_name, data.tagline || '', data.address_line1, data.address_line2 || '',
-        data.city, data.state, data.postal_code, data.country || 'India', data.email,
-        data.phone, data.website || '', data.pan_number || '', data.gst_number || '',
+      await query(insertSql, [
+        data.company_name, data.tagline || '', line1Safe, data.address_line2 || '',
+        data.city || '', data.state || '', data.postal_code || '', data.country || 'India', data.email || '',
+        data.phone || '', data.website || '', data.pan_number || '', data.gst_number || '',
         data.currency_symbol || '₹', data.currency_code || 'INR',
         data.authorized_signatory_name || 'HR Manager',
         data.authorized_signatory_title || 'Authorized Signatory',
         data.logo_url || '',
         data.bank_name || '', data.bank_account_no || '', data.bank_ifsc_code || '',
-        data.bank_branch || '', data.bank_account_holder || '', data.bank_upi_id || ''
+        data.bank_branch || '', data.bank_account_holder || '', data.bank_upi_id || '',
+        regAddress, corpAddress
       ]);
       return this.get();
     }
@@ -60,18 +74,19 @@ class CompanyModel {
         currency_symbol = ?, currency_code = ?, authorized_signatory_name = ?,
         authorized_signatory_title = ?, logo_url = ?,
         bank_name = ?, bank_account_no = ?, bank_ifsc_code = ?, bank_branch = ?,
-        bank_account_holder = ?, bank_upi_id = ?
+        bank_account_holder = ?, bank_upi_id = ?,
+        registered_address = ?, corporate_address = ?
       WHERE id = ?
     `;
 
     await query(updateSql, [
       data.company_name !== undefined ? data.company_name : existing.company_name,
       data.tagline !== undefined ? data.tagline : existing.tagline,
-      data.address_line1 !== undefined ? data.address_line1 : existing.address_line1,
-      data.address_line2 !== undefined ? data.address_line2 : existing.address_line2,
-      data.city !== undefined ? data.city : existing.city,
-      data.state !== undefined ? data.state : existing.state,
-      data.postal_code !== undefined ? data.postal_code : existing.postal_code,
+      line1Safe,
+      data.address_line2 !== undefined ? data.address_line2 : (data.registered_address !== undefined ? '' : existing.address_line2),
+      data.city !== undefined ? data.city : (data.registered_address !== undefined ? '' : existing.city),
+      data.state !== undefined ? data.state : (data.registered_address !== undefined ? '' : existing.state),
+      data.postal_code !== undefined ? data.postal_code : (data.registered_address !== undefined ? '' : existing.postal_code),
       data.country !== undefined ? data.country : existing.country,
       data.email !== undefined ? data.email : existing.email,
       data.phone !== undefined ? data.phone : existing.phone,
@@ -89,12 +104,19 @@ class CompanyModel {
       data.bank_branch !== undefined ? data.bank_branch : (existing.bank_branch || ''),
       data.bank_account_holder !== undefined ? data.bank_account_holder : (existing.bank_account_holder || ''),
       data.bank_upi_id !== undefined ? data.bank_upi_id : (existing.bank_upi_id || ''),
+      regAddress,
+      corpAddress,
       existing.id
     ]);
 
     // Also update in-memory cache if applicable
     if (inMemoryStore.company_profile.length > 0) {
-      Object.assign(inMemoryStore.company_profile[0], data);
+      Object.assign(inMemoryStore.company_profile[0], {
+        ...data,
+        address_line1: line1Safe,
+        registered_address: regAddress,
+        corporate_address: corpAddress
+      });
     }
 
     return this.get();

@@ -163,11 +163,11 @@ class InvoiceModel {
 
     // Company Snapshot
     const compName = data.company_name || company?.company_name || '';
-    const compAddress = data.company_address || company?.address || '';
+    const compAddress = data.company_address || company?.registered_address || company?.address || '';
     const compPhone = data.company_phone || company?.phone || company?.mobile_number || '';
     const compEmail = data.company_email || company?.email || '';
     const compGstin = data.company_gstin || company?.gst_number || '';
-    const compPan = data.company_pan || company?.pan_number || '';
+    const compPan = '';
     const compLogo = data.company_logo || company?.logo_url || '';
 
     // Bank Details Snapshot
@@ -183,7 +183,7 @@ class InvoiceModel {
       doc_number: docNumber,
       bill_type: financials.bill_type,
       issue_date: data.issue_date || new Date().toISOString().split('T')[0],
-      due_date: data.due_date || null,
+      due_date: null,
       status: data.status || (docType === 'quotation' ? 'draft' : 'unpaid'),
       client_name: (data.client_name || '').trim(),
       client_company: (data.client_company || '').trim(),

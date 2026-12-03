@@ -10,6 +10,8 @@ CREATE TABLE IF NOT EXISTS `company_profile` (
   `tagline` VARCHAR(255) DEFAULT '',
   `address_line1` VARCHAR(255) NOT NULL,
   `address_line2` VARCHAR(255) DEFAULT '',
+  `registered_address` TEXT DEFAULT NULL,
+  `corporate_address` TEXT DEFAULT NULL,
   `city` VARCHAR(100) NOT NULL,
   `state` VARCHAR(100) NOT NULL,
   `postal_code` VARCHAR(20) NOT NULL,

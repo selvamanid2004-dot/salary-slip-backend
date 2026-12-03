@@ -24,6 +24,8 @@ const seedCompany = {
   tagline: 'Enterprise Software & Cloud Innovations',
   address_line1: 'Tower 4, Cyber City Phase 2',
   address_line2: 'DLF Cyber Park, Sector 25',
+  registered_address: 'Tower 4, Cyber City Phase 2, DLF Cyber Park, Sector 25, Gurugram, Haryana, 122002',
+  corporate_address: '',
   city: 'Gurugram',
   state: 'Haryana',
   postal_code: '122002',
@@ -403,6 +405,37 @@ const seedPayrolls = [
 let initPromise = null;
 let invoicePaymentColsChecked = false;
 let vendorRecordTableChecked = false;
+let companyAddressColsChecked = false;
+
+/**
+ * Ensures registered_address and corporate_address columns exist on company_profile table.
+ */
+async function ensureCompanyAddressColumns() {
+  if (companyAddressColsChecked) return;
+  const dbStatus = require('./database').getDbStatus();
+  if (!dbStatus.isMySQL) return;
+
+  try {
+    const cols = await query('SHOW COLUMNS FROM `company_profile`');
+    const colNames = new Set((cols || []).map(c => c.Field));
+    const alterParts = [];
+    if (!colNames.has('registered_address')) {
+      alterParts.push('ADD COLUMN `registered_address` TEXT DEFAULT NULL');
+    }
+    if (!colNames.has('corporate_address')) {
+      alterParts.push('ADD COLUMN `corporate_address` TEXT DEFAULT NULL');
+    }
+    if (alterParts.length > 0) {
+      await query(`ALTER TABLE \`company_profile\` ${alterParts.join(', ')}`);
+      // Backfill registered_address from existing address_line1 for existing row if blank
+      await query(`UPDATE \`company_profile\` SET \`registered_address\` = TRIM(CONCAT_WS(', ', NULLIF(address_line1, ''), NULLIF(address_line2, ''), NULLIF(city, ''), NULLIF(state, ''), NULLIF(postal_code, ''))) WHERE \`registered_address\` IS NULL OR \`registered_address\` = ''`);
+      logger.info(`[MySQL] Added dual address columns to company_profile (${alterParts.length} column(s)).`);
+    }
+    companyAddressColsChecked = true;
+  } catch (err) {
+    logger.warn(`[MySQL] ensureCompanyAddressColumns check failed: ${err.message}`);
+  }
+}
 
 /**
  * Ensures vendor_payment_records table exists (for databases where schema_initialized is already set).
@@ -569,6 +602,14 @@ async function _runInitializeDatabase() {
         }
       } else {
         vendorRecordTableChecked = true;
+      }
+      if (!(await isMetaSet('company_address_cols_v1'))) {
+        await ensureCompanyAddressColumns();
+        if (companyAddressColsChecked) {
+          await setMeta('company_address_cols_v1', 'true');
+        }
+      } else {
+        companyAddressColsChecked = true;
       }
       logger.info('[MySQL] Schema already initialized. Instant startup completed.');
       return;
@@ -743,6 +784,10 @@ async function _runInitializeDatabase() {
     if (vendorRecordTableChecked) {
       await setMeta('vendor_record_table_v1', 'true');
     }
+    await ensureCompanyAddressColumns();
+    if (companyAddressColsChecked) {
+      await setMeta('company_address_cols_v1', 'true');
+    }
 
   } catch (err) {
     logger.error(`[MySQL] Initialization error: ${err.message}`, { stack: err.stack });
@@ -761,6 +806,7 @@ module.exports = {
   waitForDatabaseReady,
   ensureInvoicePaymentColumns,
   ensureVendorTables,
+  ensureCompanyAddressColumns,
   seedCompany,
   seedEmployees,
   seedPayrolls,

@@ -285,7 +285,7 @@ class PaymentController {
         doc_type: 'invoice',
         bill_type: normalizedBillType,
         issue_date: issueDateStr,
-        due_date: issueDateStr,
+        due_date: null,
         status: 'paid', // Marked as paid because customer completed payment
 
         // Customer details

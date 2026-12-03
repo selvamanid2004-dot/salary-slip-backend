@@ -73,7 +73,8 @@ function generateSalarySlipHtml(payroll, employee, company) {
   const netSalary = Math.max(0, grossEarnings - totalDeductions);
 
   const companyName = escapeHtml(company?.company_name || 'WorkPulse Inc.');
-  const companyAddress = escapeHtml(company?.address || company?.address_line1 || 'Company Address');
+  const registeredAddress = escapeHtml(company?.registered_address || company?.address || company?.address_line1 || 'Company Address');
+  const corporateAddress = escapeHtml(company?.corporate_address || '');
   const companyMobile = escapeHtml(company?.mobile_number || company?.phone || '');
 
   return `<!DOCTYPE html>
@@ -298,8 +299,9 @@ function generateSalarySlipHtml(payroll, employee, company) {
         ${company?.logo_url ? `<img src="${company.logo_url}" alt="Company Logo" class="company-logo" />` : ''}
         <div class="company-details">
           <h1>${companyName}</h1>
-          <p><strong>Address:</strong> ${companyAddress}</p>
-          ${companyMobile ? `<p><strong>Mobile Number:</strong> ${companyMobile}</p>` : ''}
+          <p style="font-weight:700; color:#0f172a;"><strong>Registered Address:</strong> ${registeredAddress}</p>
+          ${corporateAddress ? `<p style="font-weight:700; color:#0f172a;"><strong>Corporate Address:</strong> ${corporateAddress}</p>` : ''}
+          ${companyMobile ? `<p style="font-weight:700; color:#0f172a;"><strong>Mobile Number:</strong> ${companyMobile}</p>` : ''}
         </div>
       </div>
       <div class="slip-meta">

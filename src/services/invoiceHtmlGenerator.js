@@ -42,7 +42,6 @@ function generateInvoiceHtml(invoice, company) {
 
   const docNumberLabel = isQuotation ? 'Quotation No:' : 'Invoice No:';
   const dateLabel = isQuotation ? 'Quote Date:' : 'Invoice Date:';
-  const dueDateLabel = isQuotation ? 'Valid Until:' : 'Due Date:';
 
   const currencySymbol = invoice.currency_symbol || company?.currency_symbol || '₹';
 
@@ -58,20 +57,20 @@ function generateInvoiceHtml(invoice, company) {
     }
   }
 
-  // Fallbacks for Company info
+  // Fallbacks for Company info (Registered & Corporate Address, PAN removed)
   const compName = invoice.company_name || company?.company_name || 'Apex Global Technologies Ltd.';
   const compTagline = company?.tagline || '';
-  const compAddress = invoice.company_address || company?.address || [
+  const compRegisteredAddress = company?.registered_address || invoice.company_address || company?.address || [
     company?.address_line1,
     company?.address_line2,
     company?.city,
     company?.state,
     company?.postal_code
   ].filter(Boolean).join(', ');
+  const compCorporateAddress = company?.corporate_address || '';
   const compPhone = invoice.company_phone || company?.phone || company?.mobile_number || '';
   const compEmail = invoice.company_email || company?.email || '';
   const compGstin = invoice.company_gstin || company?.gst_number || '';
-  const compPan = invoice.company_pan || company?.pan_number || '';
   const compLogo = invoice.company_logo || company?.logo_url || '';
 
   // Bank Details
@@ -108,9 +107,10 @@ function generateInvoiceHtml(invoice, company) {
     }
     body {
       font-family: "Times New Roman", Times, serif;
-      font-size: 13px;
-      line-height: 1.45;
-      color: #111827;
+      font-size: 13.5px;
+      font-weight: 700;
+      line-height: 1.5;
+      color: #0f172a;
       background: #ffffff;
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
@@ -141,31 +141,33 @@ function generateInvoiceHtml(invoice, company) {
       display: block;
     }
     .company-name {
-      font-size: 22px;
-      font-weight: 800;
-      color: #111827;
+      font-size: 23px;
+      font-weight: 900;
+      color: #0f172a;
       letter-spacing: 0.01em;
       line-height: 1.2;
     }
     .company-tagline {
-      font-size: 13px;
-      color: #4b5563;
+      font-size: 13.5px;
+      font-weight: 700;
+      color: #1e293b;
       font-style: italic;
-      margin-top: 2px;
+      margin-top: 3px;
     }
     .company-info {
-      font-size: 13px;
-      color: #374151;
-      margin-top: 6px;
-      line-height: 1.45;
+      font-size: 13.5px;
+      font-weight: 700;
+      color: #0f172a;
+      margin-top: 8px;
+      line-height: 1.55;
     }
     .doc-title-block {
       text-align: right;
     }
     .doc-badge {
       display: inline-block;
-      font-size: 22px;
-      font-weight: 800;
+      font-size: 23px;
+      font-weight: 900;
       letter-spacing: 0.04em;
       color: ${isGst ? '#1e3a8a' : '#065f46'};
       text-transform: uppercase;
@@ -174,31 +176,31 @@ function generateInvoiceHtml(invoice, company) {
       display: inline-block;
       background: ${isGst ? '#eff6ff' : '#ecfdf5'};
       color: ${isGst ? '#1e40af' : '#047857'};
-      border: 1px solid ${isGst ? '#bfdbfe' : '#a7f3d0'};
-      padding: 2px 8px;
+      border: 1.5px solid ${isGst ? '#93c5fd' : '#6ee7b7'};
+      padding: 3px 10px;
       border-radius: 3px;
-      font-size: 11px;
-      font-weight: 700;
+      font-size: 11.5px;
+      font-weight: 800;
       text-transform: uppercase;
-      margin-top: 4px;
+      margin-top: 5px;
     }
     .doc-meta-table {
-      margin-top: 12px;
+      margin-top: 14px;
       margin-left: auto;
       border-collapse: collapse;
-      font-size: 13px;
+      font-size: 13.5px;
     }
     .doc-meta-table td {
-      padding: 2px 6px;
+      padding: 3px 6px;
     }
     .doc-meta-label {
-      color: #4b5563;
-      font-weight: 600;
+      color: #1e293b;
+      font-weight: 700;
       text-align: right;
     }
     .doc-meta-val {
-      color: #111827;
-      font-weight: 700;
+      color: #0f172a;
+      font-weight: 800;
       text-align: right;
     }
 
@@ -234,29 +236,30 @@ function generateInvoiceHtml(invoice, company) {
       padding: 14px 16px;
     }
     .section-label {
-      font-size: 11px;
-      font-weight: 700;
+      font-size: 12px;
+      font-weight: 800;
       letter-spacing: 0.08em;
       text-transform: uppercase;
-      color: #4b5563;
+      color: #1e3a8a;
       margin-bottom: 6px;
     }
     .client-title {
-      font-size: 16px;
-      font-weight: 700;
-      color: #111827;
+      font-size: 16.5px;
+      font-weight: 800;
+      color: #0f172a;
     }
     .client-company {
-      font-size: 13.5px;
-      font-weight: 600;
-      color: #374151;
+      font-size: 14px;
+      font-weight: 700;
+      color: #1e293b;
       margin-top: 2px;
     }
     .client-detail-text {
-      font-size: 13px;
-      color: #4b5563;
+      font-size: 13.5px;
+      font-weight: 700;
+      color: #1e293b;
       margin-top: 5px;
-      line-height: 1.45;
+      line-height: 1.5;
     }
 
     /* IT Services Line Items Table */
@@ -285,31 +288,34 @@ function generateInvoiceHtml(invoice, company) {
     }
     .items-table td {
       padding: 10px 10px;
-      border-bottom: 1px solid #e5e7eb;
+      border-bottom: 1px solid #cbd5e1;
       vertical-align: top;
-      font-size: 13px;
+      font-size: 13.5px;
+      font-weight: 700;
+      color: #0f172a;
     }
     .items-table tr:nth-child(even) td {
       background-color: #f9fafb;
     }
     .service-name {
-      font-weight: 700;
-      color: #111827;
-      font-size: 13.5px;
+      font-weight: 800;
+      color: #0f172a;
+      font-size: 14px;
     }
     .service-desc {
-      font-size: 12px;
-      color: #4b5563;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #1e293b;
       margin-top: 3px;
       white-space: pre-line;
     }
     .sac-badge {
       display: inline-block;
-      font-size: 11px;
-      fontWeight: 600;
-      background: #f3f4f6;
-      color: #374151;
-      padding: 1px 6px;
+      font-size: 12px;
+      font-weight: 800;
+      background: #f1f5f9;
+      color: #0f172a;
+      padding: 2px 7px;
       border-radius: 3px;
     }
 
@@ -338,28 +344,30 @@ function generateInvoiceHtml(invoice, company) {
       overflow: hidden;
     }
     .totals-table td {
-      padding: 7px 14px;
-      font-size: 13px;
+      padding: 8px 14px;
+      font-size: 13.5px;
+      font-weight: 700;
     }
     .totals-label {
-      color: #4b5563;
-      font-weight: 600;
+      color: #0f172a;
+      font-weight: 800;
     }
     .totals-val {
       text-align: right;
-      font-weight: 700;
-      color: #111827;
+      font-weight: 800;
+      color: #0f172a;
     }
     .grand-total-row td {
-      background: #111827;
+      background: #0f172a;
       color: #ffffff;
-      padding: 11px 14px;
-      font-size: 15px;
-      font-weight: 800;
+      padding: 12px 14px;
+      font-size: 15.5px;
+      font-weight: 900;
     }
     .grand-total-row .totals-val {
       color: #ffffff;
-      font-size: 17px;
+      font-size: 18px;
+      font-weight: 900;
     }
 
     /* Words Box */
@@ -371,30 +379,30 @@ function generateInvoiceHtml(invoice, company) {
       margin-bottom: 14px;
     }
     .words-title {
-      font-size: 11px;
-      font-weight: 700;
+      font-size: 11.5px;
+      font-weight: 800;
       text-transform: uppercase;
       letter-spacing: 0.05em;
-      color: #4b5563;
+      color: #1e3a8a;
     }
     .words-text {
-      font-size: 13.5px;
-      font-weight: 700;
-      color: #111827;
+      font-size: 14px;
+      font-weight: 800;
+      color: #0f172a;
       margin-top: 3px;
     }
 
     /* Bank Account Block */
     .bank-card {
-      border: 1px solid #d1d5db;
+      border: 1px solid #cbd5e1;
       border-radius: 6px;
       padding: 12px 14px;
       background: #f9fafb;
       margin-bottom: 14px;
     }
     .bank-title {
-      font-size: 11.5px;
-      font-weight: 700;
+      font-size: 12px;
+      font-weight: 800;
       text-transform: uppercase;
       letter-spacing: 0.06em;
       color: #1e3a8a;
@@ -403,19 +411,20 @@ function generateInvoiceHtml(invoice, company) {
     .bank-table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 12.5px;
+      font-size: 13px;
+      font-weight: 700;
     }
     .bank-table td {
       padding: 2px 0;
     }
     .bank-lbl {
-      width: 110px;
-      color: #4b5563;
-      font-weight: 600;
+      width: 115px;
+      color: #1e293b;
+      font-weight: 700;
     }
     .bank-v {
-      color: #111827;
-      font-weight: 700;
+      color: #0f172a;
+      font-weight: 800;
     }
 
     /* Footer: Authorized Signatory only (Terms removed) */
@@ -472,14 +481,14 @@ function generateInvoiceHtml(invoice, company) {
           <div class="company-name">${escapeHtml(compName)}</div>
           ${compTagline ? `<div class="company-tagline">${escapeHtml(compTagline)}</div>` : ''}
           <div class="company-info">
-            ${compAddress ? `<div>${escapeHtml(compAddress)}</div>` : ''}
+            ${compRegisteredAddress ? `<div><strong>Registered Address:</strong> ${escapeHtml(compRegisteredAddress)}</div>` : ''}
+            ${compCorporateAddress ? `<div><strong>Corporate Address:</strong> ${escapeHtml(compCorporateAddress)}</div>` : ''}
             ${compPhone ? `<div><strong>Phone:</strong> ${escapeHtml(compPhone)}</div>` : ''}
             ${compEmail ? `<div><strong>Email:</strong> ${escapeHtml(compEmail)}</div>` : ''}
             ${isGst && compGstin ? `<div><strong>GSTIN:</strong> ${escapeHtml(compGstin)}</div>` : ''}
-            ${compPan ? `<div><strong>PAN:</strong> ${escapeHtml(compPan)}</div>` : ''}
           </div>
         </td>
-        <td style="width: 44%;">
+        <td style="width: 42%;">
           <div class="doc-title-block">
             <div class="doc-badge">${escapeHtml(docTitle)}</div>
             <div>
@@ -494,11 +503,6 @@ function generateInvoiceHtml(invoice, company) {
                 <td class="doc-meta-label">${dateLabel}</td>
                 <td class="doc-meta-val">${formatDate(invoice.issue_date)}</td>
               </tr>
-              ${invoice.due_date ? `
-              <tr>
-                <td class="doc-meta-label">${dueDateLabel}</td>
-                <td class="doc-meta-val">${formatDate(invoice.due_date)}</td>
-              </tr>` : ''}
               <tr>
                 <td class="doc-meta-label">Status:</td>
                 <td class="doc-meta-val" style="text-transform: capitalize;">${escapeHtml(invoice.status || 'Draft')}</td>
