@@ -225,3 +225,54 @@ CREATE TABLE IF NOT EXISTS `active_sessions` (
   INDEX `idx_token` (`token_id`),
   INDEX `idx_device` (`device_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 8. Vendors Master Table (Vendor details and total payable ledger)
+CREATE TABLE IF NOT EXISTS `vendors` (
+  `id` INT AUTO_INCREMENT PRIMARY KEY,
+  `vendor_code` VARCHAR(50) NOT NULL UNIQUE,
+  `vendor_name` VARCHAR(150) NOT NULL,
+  `company_name` VARCHAR(255) DEFAULT '',
+  `category` VARCHAR(100) DEFAULT 'General',
+  `phone` VARCHAR(50) NOT NULL DEFAULT '',
+  `alternate_phone` VARCHAR(50) DEFAULT '',
+  `email` VARCHAR(150) DEFAULT '',
+  `address` TEXT DEFAULT NULL,
+  `city` VARCHAR(100) DEFAULT '',
+  `state` VARCHAR(100) DEFAULT '',
+  `pincode` VARCHAR(20) DEFAULT '',
+  `gstin` VARCHAR(50) DEFAULT '',
+  `pan_number` VARCHAR(30) DEFAULT '',
+  `bank_name` VARCHAR(100) DEFAULT '',
+  `bank_account_no` VARCHAR(50) DEFAULT '',
+  `bank_ifsc` VARCHAR(30) DEFAULT '',
+  `upi_id` VARCHAR(100) DEFAULT '',
+  `total_payable` DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+  `notes` TEXT DEFAULT NULL,
+  `status` ENUM('active', 'inactive') NOT NULL DEFAULT 'active',
+  `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX `idx_vendor_name` (`vendor_name`),
+  INDEX `idx_vendor_company` (`company_name`),
+  INDEX `idx_vendor_status` (`status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 9. Vendor Payments History Table (Tracks every individual payment made to each vendor)
+CREATE TABLE IF NOT EXISTS `vendor_payments` (
+  `id` INT AUTO_INCREMENT PRIMARY KEY,
+  `receipt_number` VARCHAR(50) NOT NULL UNIQUE,
+  `vendor_id` INT NOT NULL,
+  `payment_date` DATE NOT NULL,
+  `bill_amount` DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+  `amount_paid` DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+  `payment_method` VARCHAR(60) NOT NULL DEFAULT 'Bank Transfer',
+  `transaction_ref` VARCHAR(120) DEFAULT '',
+  `invoice_ref` VARCHAR(100) DEFAULT '',
+  `description` VARCHAR(255) DEFAULT '',
+  `notes` TEXT DEFAULT NULL,
+  `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  FOREIGN KEY (`vendor_id`) REFERENCES `vendors`(`id`) ON DELETE CASCADE,
+  INDEX `idx_vp_vendor` (`vendor_id`),
+  INDEX `idx_vp_date` (`payment_date`),
+  INDEX `idx_vp_method` (`payment_method`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
