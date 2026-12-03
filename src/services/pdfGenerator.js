@@ -299,8 +299,8 @@ function generateSalarySlipHtml(payroll, employee, company) {
         ${company?.logo_url ? `<img src="${company.logo_url}" alt="Company Logo" class="company-logo" />` : ''}
         <div class="company-details">
           <h1>${companyName}</h1>
-          <p style="font-weight:700; color:#0f172a;"><strong>Registered Address:</strong> ${registeredAddress}</p>
           ${corporateAddress ? `<p style="font-weight:700; color:#0f172a;"><strong>Corporate Address:</strong> ${corporateAddress}</p>` : ''}
+          <p style="font-weight:700; color:#0f172a;"><strong>Registered Office:</strong> ${registeredAddress}</p>
           ${companyMobile ? `<p style="font-weight:700; color:#0f172a;"><strong>Mobile Number:</strong> ${companyMobile}</p>` : ''}
         </div>
       </div>

@@ -94,7 +94,7 @@ function generateInvoiceHtml(invoice, company) {
                 <div class="service-name">${escapeHtml(item.service_title || item.product_name || item.title)}</div>
                 ${item.description ? `<div class="service-desc">${escapeHtml(item.description)}</div>` : ''}
               </td>
-              ${isGst ? `<td class="text-center"><span class="sac-badge">${escapeHtml(item.sac_code || (isProduct ? '—' : '998314'))}</span></td>` : ''}
+              ${isGst ? `<td class="text-center"><span class="sac-badge">${escapeHtml(item.sac_code || '—')}</span></td>` : ''}
               <td class="text-center">${item.qty || 1}</td>
               <td class="text-right">${formatCurrency(item.rate || 0, currencySymbol)}</td>
               <td class="text-right" style="font-weight: 700; color: #111827;">${formatCurrency(item.amount || 0, currencySymbol)}</td>
@@ -129,7 +129,28 @@ function generateInvoiceHtml(invoice, company) {
   const bankHolder = invoice.bank_account_holder || company?.bank_account_holder || compName;
   const bankUpi = invoice.bank_upi_id || company?.bank_upi_id || '';
 
-  const hasBankDetails = Boolean(bankName || bankAccount || bankIfsc || bankUpi);
+  const hasBankDetails = Boolean(bankName || bankAccount || bankIfsc || bankBranch || bankUpi);
+
+  // Derive CGST / SGST display percentages cleanly (supports custom unequal rates & 0%)
+  const taxableVal = Math.max(0, (Number(invoice.subtotal) || 0) - (Number(invoice.discount_amount) || 0));
+  const cgstAmt = Number(invoice.cgst_amount) || 0;
+  const sgstAmt = Number(invoice.sgst_amount) || 0;
+  const resolvedCgstRate = invoice.cgst_rate !== undefined && invoice.cgst_rate !== null
+    ? Number(invoice.cgst_rate)
+    : (taxableVal > 0 && Math.abs(cgstAmt - sgstAmt) > 0.01
+      ? Math.round((cgstAmt / taxableVal) * 10000) / 100
+      : Math.round(((Number(invoice.gst_rate ?? 0)) / 2) * 100) / 100);
+  const resolvedSgstRate = invoice.sgst_rate !== undefined && invoice.sgst_rate !== null
+    ? Number(invoice.sgst_rate)
+    : (taxableVal > 0 && Math.abs(cgstAmt - sgstAmt) > 0.01
+      ? Math.round((sgstAmt / taxableVal) * 10000) / 100
+      : Math.round(((Number(invoice.gst_rate ?? 0)) / 2) * 100) / 100);
+
+  // Parse Terms & Conditions lines
+  const termsLines = String(invoice.terms || '')
+    .split(/\r?\n/)
+    .map(t => t.trim())
+    .filter(Boolean);
 
   // Filter unwanted sentence from notes if present
   const cleanedNotes = (invoice.notes || '')
@@ -466,7 +487,7 @@ function generateInvoiceHtml(invoice, company) {
       padding: 2px 0;
     }
     .bank-lbl {
-      width: 115px;
+      width: 132px;
       color: #1e293b;
       font-weight: 700;
     }
@@ -475,7 +496,33 @@ function generateInvoiceHtml(invoice, company) {
       font-weight: 800;
     }
 
-    /* Footer: Authorized Signatory only (Terms removed) */
+    /* Terms & Conditions */
+    .terms-card {
+      margin-top: 18px;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      padding: 12px 16px;
+      background: #f9fafb;
+    }
+    .terms-title {
+      font-size: 12px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: #1e3a8a;
+      margin-bottom: 6px;
+    }
+    .terms-list {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #0f172a;
+      line-height: 1.55;
+    }
+    .terms-item {
+      margin-bottom: 3px;
+    }
+
+    /* Footer: Authorized Signatory */
     .footer-section {
       margin-top: 36px;
       padding-top: 20px;
@@ -529,8 +576,8 @@ function generateInvoiceHtml(invoice, company) {
           <div class="company-name">${escapeHtml(compName)}</div>
           ${compTagline ? `<div class="company-tagline">${escapeHtml(compTagline)}</div>` : ''}
           <div class="company-info">
-            ${compRegisteredAddress ? `<div><strong>Registered Address:</strong> ${escapeHtml(compRegisteredAddress)}</div>` : ''}
             ${compCorporateAddress ? `<div><strong>Corporate Address:</strong> ${escapeHtml(compCorporateAddress)}</div>` : ''}
+            ${compRegisteredAddress ? `<div><strong>Registered Office:</strong> ${escapeHtml(compRegisteredAddress)}</div>` : ''}
             ${compPhone ? `<div><strong>Phone:</strong> ${escapeHtml(compPhone)}</div>` : ''}
             ${compEmail ? `<div><strong>Email:</strong> ${escapeHtml(compEmail)}</div>` : ''}
             ${isGst && compGstin ? `<div><strong>GSTIN:</strong> ${escapeHtml(compGstin)}</div>` : ''}
@@ -616,11 +663,11 @@ function generateInvoiceHtml(invoice, company) {
             <div class="bank-title">Company Bank Account Details</div>
             <table class="bank-table">
               <tbody>
-                ${bankName ? `<tr><td class="bank-lbl">Bank Name:</td><td class="bank-v">${escapeHtml(bankName)}</td></tr>` : ''}
                 ${bankHolder ? `<tr><td class="bank-lbl">Account Name:</td><td class="bank-v">${escapeHtml(bankHolder)}</td></tr>` : ''}
-                ${bankAccount ? `<tr><td class="bank-lbl">Account No:</td><td class="bank-v">${escapeHtml(bankAccount)}</td></tr>` : ''}
+                ${bankName ? `<tr><td class="bank-lbl">Bank Name:</td><td class="bank-v">${escapeHtml(bankName)}</td></tr>` : ''}
+                ${bankAccount ? `<tr><td class="bank-lbl">Account Number:</td><td class="bank-v">${escapeHtml(bankAccount)}</td></tr>` : ''}
                 ${bankIfsc ? `<tr><td class="bank-lbl">IFSC Code:</td><td class="bank-v">${escapeHtml(bankIfsc)}</td></tr>` : ''}
-                ${bankBranch ? `<tr><td class="bank-lbl">Branch:</td><td class="bank-v">${escapeHtml(bankBranch)}</td></tr>` : ''}
+                ${bankBranch ? `<tr><td class="bank-lbl">Branch Name:</td><td class="bank-v">${escapeHtml(bankBranch)}</td></tr>` : ''}
                 ${bankUpi ? `<tr><td class="bank-lbl">UPI ID:</td><td class="bank-v">${escapeHtml(bankUpi)}</td></tr>` : ''}
               </tbody>
             </table>
@@ -647,16 +694,16 @@ function generateInvoiceHtml(invoice, company) {
             ${isGst ? `
               ${invoice.tax_type === 'igst' ? `
                 <tr>
-                  <td class="totals-label">IGST (${invoice.gst_rate ?? 18}%):</td>
+                  <td class="totals-label">IGST (${invoice.gst_rate ?? 0}%):</td>
                   <td class="totals-val">${formatCurrency(invoice.igst_amount ?? invoice.total_tax ?? 0, currencySymbol)}</td>
                 </tr>
               ` : `
                 <tr>
-                  <td class="totals-label">CGST (${(invoice.gst_rate ?? 18) / 2}%):</td>
+                  <td class="totals-label">CGST (${resolvedCgstRate}%):</td>
                   <td class="totals-val">${formatCurrency(invoice.cgst_amount || 0, currencySymbol)}</td>
                 </tr>
                 <tr>
-                  <td class="totals-label">SGST (${(invoice.gst_rate ?? 18) / 2}%):</td>
+                  <td class="totals-label">SGST (${resolvedSgstRate}%):</td>
                   <td class="totals-val">${formatCurrency(invoice.sgst_amount || 0, currencySymbol)}</td>
                 </tr>
               `}
@@ -681,7 +728,17 @@ function generateInvoiceHtml(invoice, company) {
       </tr>
     </table>
 
-    <!-- Footer: Authorized Signatory only -->
+    <!-- Terms & Conditions -->
+    ${termsLines.length > 0 ? `
+    <div class="terms-card">
+      <div class="terms-title">Terms &amp; Conditions</div>
+      <div class="terms-list">
+        ${termsLines.map((line, i) => `<div class="terms-item">${/^\d+[\).\s]|^[•\-\*]/.test(line) ? escapeHtml(line) : `${i + 1}. ${escapeHtml(line)}`}</div>`).join('')}
+      </div>
+    </div>
+    ` : ''}
+
+    <!-- Footer: Authorized Signatory -->
     <div class="footer-section">
       <div class="sign-box">
         <div class="sign-line"></div>

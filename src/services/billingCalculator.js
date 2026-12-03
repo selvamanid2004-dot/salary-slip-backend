@@ -143,7 +143,7 @@ function calculateInvoiceFinancials(data) {
     subtotal += amount;
 
     const defaultTitle = itemType === 'product' ? 'Product' : 'IT Service';
-    const defaultCode = billType === 'gst' && itemType === 'service' ? '998314' : '';
+    const defaultCode = '';
 
     return {
       id: item.id || index + 1,
@@ -173,31 +173,46 @@ function calculateInvoiceFinancials(data) {
 
   const taxableAmount = Math.max(0, subtotal - discountAmount);
 
-  // Tax calculation
+  // Tax calculation (supports independent editable CGST %, SGST %, or IGST %)
   let taxType = 'none';
   let gstRate = 0;
+  let cgstRate = 0;
+  let sgstRate = 0;
   let cgstAmount = 0;
   let sgstAmount = 0;
   let igstAmount = 0;
   let totalTax = 0;
 
   if (billType === 'gst') {
-    const parsedRate = parseFloat(data.gst_rate);
-    gstRate = (data.gst_rate !== undefined && data.gst_rate !== null && data.gst_rate !== '' && !Number.isNaN(parsedRate))
-      ? parsedRate
-      : 18;
-    // Determine tax structure: intra-state (cgst + sgst) or inter-state (igst)
-    // Default to intra-state unless specified as igst or client state differs from company state
     const requestedTaxType = data.tax_type;
+    const hasExplicitCgst =
+      data.cgst_rate !== undefined && data.cgst_rate !== null && data.cgst_rate !== '' && !Number.isNaN(parseFloat(data.cgst_rate));
+    const hasExplicitSgst =
+      data.sgst_rate !== undefined && data.sgst_rate !== null && data.sgst_rate !== '' && !Number.isNaN(parseFloat(data.sgst_rate));
+    const hasExplicitIgst =
+      data.igst_rate !== undefined && data.igst_rate !== null && data.igst_rate !== '' && !Number.isNaN(parseFloat(data.igst_rate));
+    const parsedGstRate = parseFloat(data.gst_rate);
+    const hasGstRate =
+      data.gst_rate !== undefined && data.gst_rate !== null && data.gst_rate !== '' && !Number.isNaN(parsedGstRate);
+
     if (requestedTaxType === 'igst') {
       taxType = 'igst';
+      gstRate = hasExplicitIgst
+        ? Math.max(0, parseFloat(data.igst_rate))
+        : (hasGstRate ? Math.max(0, parsedGstRate) : 0);
+      gstRate = Math.round(gstRate * 100) / 100;
       igstAmount = Math.round(((taxableAmount * gstRate) / 100) * 100) / 100;
       totalTax = igstAmount;
     } else {
       taxType = 'cgst_sgst';
-      const halfRate = gstRate / 2;
-      cgstAmount = Math.round(((taxableAmount * halfRate) / 100) * 100) / 100;
-      sgstAmount = Math.round(((taxableAmount * halfRate) / 100) * 100) / 100;
+      const fallbackTotal = hasGstRate ? Math.max(0, parsedGstRate) : 0;
+      cgstRate = hasExplicitCgst ? Math.max(0, parseFloat(data.cgst_rate)) : fallbackTotal / 2;
+      sgstRate = hasExplicitSgst ? Math.max(0, parseFloat(data.sgst_rate)) : fallbackTotal / 2;
+      cgstRate = Math.round(cgstRate * 100) / 100;
+      sgstRate = Math.round(sgstRate * 100) / 100;
+      gstRate = Math.round((cgstRate + sgstRate) * 100) / 100;
+      cgstAmount = Math.round(((taxableAmount * cgstRate) / 100) * 100) / 100;
+      sgstAmount = Math.round(((taxableAmount * sgstRate) / 100) * 100) / 100;
       totalTax = Math.round((cgstAmount + sgstAmount) * 100) / 100;
     }
   }
@@ -215,6 +230,8 @@ function calculateInvoiceFinancials(data) {
     taxable_amount: taxableAmount,
     tax_type: taxType,
     gst_rate: gstRate,
+    cgst_rate: cgstRate,
+    sgst_rate: sgstRate,
     cgst_amount: cgstAmount,
     sgst_amount: sgstAmount,
     igst_amount: igstAmount,

@@ -136,7 +136,7 @@ CREATE TABLE IF NOT EXISTS `admin_auth` (
 CREATE TABLE IF NOT EXISTS `invoices` (
   `id` INT AUTO_INCREMENT PRIMARY KEY,
   `doc_type` ENUM('quotation', 'invoice') NOT NULL DEFAULT 'invoice',
-  `doc_number` VARCHAR(50) NOT NULL UNIQUE,
+  `doc_number` VARCHAR(50) NOT NULL,
   `bill_type` ENUM('gst', 'non_gst') NOT NULL DEFAULT 'gst',
   `issue_date` DATE NOT NULL,
   `due_date` DATE DEFAULT NULL,
@@ -196,6 +196,7 @@ CREATE TABLE IF NOT EXISTS `invoices` (
   `payment_method` VARCHAR(100) DEFAULT NULL,
   `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY `uniq_doc_type_number` (`doc_type`, `doc_number`),
   UNIQUE KEY `uniq_payment_id` (`payment_id`),
   INDEX `idx_order_id` (`order_id`),
   INDEX `idx_doc_type` (`doc_type`),

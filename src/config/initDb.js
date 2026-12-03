@@ -404,6 +404,7 @@ const seedPayrolls = [
 
 let initPromise = null;
 let invoicePaymentColsChecked = false;
+let invoiceDocNumberIdxChecked = false;
 let vendorRecordTableChecked = false;
 let companyAddressColsChecked = false;
 
@@ -524,6 +525,52 @@ async function ensureInvoicePaymentColumns() {
   }
 }
 
+/**
+ * Ensures invoices table uses composite unique index (doc_type, doc_number)
+ * so Invoices and Quotations maintain independent AP/YYYY-YYYY/001 sequences.
+ */
+async function ensureInvoiceDocNumberIndex() {
+  if (invoiceDocNumberIdxChecked) return;
+  const dbStatus = require('./database').getDbStatus();
+  if (!dbStatus.isMySQL) return;
+
+  try {
+    const indexes = await query('SHOW INDEX FROM `invoices`');
+    const indexesByKey = new Map();
+    for (const row of indexes || []) {
+      if (!indexesByKey.has(row.Key_name)) indexesByKey.set(row.Key_name, []);
+      indexesByKey.get(row.Key_name).push(row);
+    }
+    for (const [keyName, rows] of indexesByKey.entries()) {
+      if (
+        keyName !== 'PRIMARY' &&
+        Number(rows[0].Non_unique) === 0 &&
+        rows.length === 1 &&
+        rows[0].Column_name === 'doc_number'
+      ) {
+        try {
+          await query(`ALTER TABLE \`invoices\` DROP INDEX \`${keyName}\``);
+          logger.info(`[MySQL] Dropped standalone unique index ${keyName} on invoices.doc_number.`);
+        } catch (dropErr) {
+          logger.warn(`[MySQL] Note dropping index ${keyName}: ${dropErr.message}`);
+        }
+      }
+    }
+    if (!indexesByKey.has('uniq_doc_type_number')) {
+      try {
+        await query('ALTER TABLE `invoices` ADD UNIQUE KEY `uniq_doc_type_number` (`doc_type`, `doc_number`)');
+        logger.info('[MySQL] Added composite unique index uniq_doc_type_number (doc_type, doc_number).');
+      } catch (uniqErr) {
+        logger.warn(`[MySQL] Note adding uniq_doc_type_number index: ${uniqErr.message}`);
+      }
+    }
+
+    invoiceDocNumberIdxChecked = true;
+  } catch (err) {
+    logger.warn(`[MySQL] ensureInvoiceDocNumberIndex check failed: ${err.message}`);
+  }
+}
+
 async function waitForDatabaseReady() {
   if (initPromise) {
     return initPromise;
@@ -594,6 +641,14 @@ async function _runInitializeDatabase() {
         }
       } else {
         invoicePaymentColsChecked = true;
+      }
+      if (!(await isMetaSet('invoice_doc_type_number_idx_v1'))) {
+        await ensureInvoiceDocNumberIndex();
+        if (invoiceDocNumberIdxChecked) {
+          await setMeta('invoice_doc_type_number_idx_v1', 'true');
+        }
+      } else {
+        invoiceDocNumberIdxChecked = true;
       }
       if (!(await isMetaSet('vendor_record_table_v1'))) {
         await ensureVendorTables();

@@ -34,12 +34,12 @@ class InvoiceController {
   }
 
   /**
-   * GET /api/billing/next-number?type=invoice|quotation
+   * GET /api/billing/next-number?type=invoice|quotation&issue_date=YYYY-MM-DD
    */
   static async getNextNumber(req, res, next) {
     try {
       const docType = req.query.type === 'quotation' ? 'quotation' : 'invoice';
-      const nextNumber = await InvoiceModel.getNextNumber(docType);
+      const nextNumber = await InvoiceModel.getNextNumber(docType, req.query.issue_date);
       res.json({ success: true, data: { next_number: nextNumber, doc_type: docType } });
     } catch (err) {
       logger.error(`[InvoiceController] Next number error: ${err.message}`);

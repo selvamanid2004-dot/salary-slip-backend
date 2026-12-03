@@ -8,22 +8,60 @@ const { query, inMemoryStore, getDbStatus } = require('../config/database');
 const CompanyModel = require('./Company');
 const { calculateInvoiceFinancials } = require('../services/billingCalculator');
 
+function getIndianFinancialYear(dateInput = new Date()) {
+  const d = dateInput ? new Date(dateInput) : new Date();
+  const safe = Number.isNaN(d.getTime()) ? new Date() : d;
+  const year = safe.getFullYear();
+  const month = safe.getMonth() + 1; // 1 = Jan .. 12 = Dec (April..March FY)
+  const startYear = month >= 4 ? year : year - 1;
+  return `${startYear}-${startYear + 1}`;
+}
+
+function normalizeRetrievedDocument(doc) {
+  if (!doc) return null;
+  if (typeof doc.items === 'string') {
+    try {
+      doc.items = JSON.parse(doc.items);
+    } catch {
+      doc.items = [];
+    }
+  }
+  if (doc.bill_type === 'gst' && doc.tax_type !== 'igst') {
+    if (doc.cgst_rate === undefined || doc.sgst_rate === undefined) {
+      const taxable = Math.max(0, (Number(doc.subtotal) || 0) - (Number(doc.discount_amount) || 0));
+      const cgstAmt = Number(doc.cgst_amount) || 0;
+      const sgstAmt = Number(doc.sgst_amount) || 0;
+      if (taxable > 0 && Math.abs(cgstAmt - sgstAmt) > 0.01) {
+        doc.cgst_rate = Math.round((cgstAmt / taxable) * 10000) / 100;
+        doc.sgst_rate = Math.round((sgstAmt / taxable) * 10000) / 100;
+      } else {
+        const half = Math.round(((Number(doc.gst_rate) || 0) / 2) * 100) / 100;
+        doc.cgst_rate = half;
+        doc.sgst_rate = half;
+      }
+    }
+  }
+  return doc;
+}
+
 class InvoiceModel {
   /**
    * Generates the next sequential document number
-   * Format: INV-YYYY-XXXX or QT-YYYY-XXXX
+   * Format: AP/YYYY-YYYY/001 (Indian Financial Year: April to March, separate per doc_type)
    */
-  static async getNextNumber(docType = 'invoice') {
-    const prefix = docType === 'quotation' ? 'QT' : 'INV';
-    const year = new Date().getFullYear();
+  static async getNextNumber(docType = 'invoice', dateInput = new Date()) {
+    const normalizedType = docType === 'quotation' ? 'quotation' : 'invoice';
+    const fy = getIndianFinancialYear(dateInput);
+    const prefix = `AP/${fy}/`;
+    const escapedFy = fy.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const matchRegex = new RegExp(`^AP/${escapedFy}/(\\d+)$`);
     const isMock = !getDbStatus().isMySQL;
 
     let maxNum = 0;
     if (isMock) {
       const docs = inMemoryStore.invoices || [];
-      const matchRegex = new RegExp(`^${prefix}-${year}-(\\d+)$`);
       for (const doc of docs) {
-        if (doc.doc_type === docType && doc.doc_number) {
+        if (doc.doc_type === normalizedType && doc.doc_number) {
           const m = doc.doc_number.match(matchRegex);
           if (m) {
             const val = parseInt(m[1], 10);
@@ -33,14 +71,12 @@ class InvoiceModel {
       }
     } else {
       const rows = await query(
-        `SELECT doc_number FROM \`invoices\` 
-         WHERE doc_type = ? AND doc_number LIKE ? 
-         ORDER BY id DESC LIMIT 50`,
-        [docType, `${prefix}-${year}-%`]
+        `SELECT doc_number FROM \`invoices\`
+         WHERE doc_type = ? AND doc_number LIKE ?`,
+        [normalizedType, `${prefix}%`]
       );
-      const matchRegex = new RegExp(`^${prefix}-${year}-(\\d+)$`);
       for (const r of rows) {
-        const m = r.doc_number.match(matchRegex);
+        const m = r.doc_number && r.doc_number.match(matchRegex);
         if (m) {
           const val = parseInt(m[1], 10);
           if (val > maxNum) maxNum = val;
@@ -48,8 +84,8 @@ class InvoiceModel {
       }
     }
 
-    const nextSeq = String(maxNum + 1).padStart(4, '0');
-    return `${prefix}-${year}-${nextSeq}`;
+    const nextSeq = String(maxNum + 1).padStart(3, '0');
+    return `${prefix}${nextSeq}`;
   }
 
   /**
@@ -107,16 +143,7 @@ class InvoiceModel {
     sql += ' ORDER BY id DESC';
     const rows = await query(sql, params);
 
-    return rows.map(r => {
-      if (typeof r.items === 'string') {
-        try {
-          r.items = JSON.parse(r.items);
-        } catch {
-          r.items = [];
-        }
-      }
-      return r;
-    });
+    return rows.map(r => normalizeRetrievedDocument(r));
   }
 
   /**
@@ -135,17 +162,7 @@ class InvoiceModel {
       }
     }
 
-    if (!doc) return null;
-
-    if (typeof doc.items === 'string') {
-      try {
-        doc.items = JSON.parse(doc.items);
-      } catch {
-        doc.items = [];
-      }
-    }
-
-    return doc;
+    return normalizeRetrievedDocument(doc);
   }
 
   /**
@@ -159,7 +176,7 @@ class InvoiceModel {
 
     // Document number
     const docType = data.doc_type === 'quotation' ? 'quotation' : 'invoice';
-    const docNumber = data.doc_number?.trim() || await this.getNextNumber(docType);
+    const docNumber = data.doc_number?.trim() || await this.getNextNumber(docType, data.issue_date);
 
     // Company Snapshot
     const compName = data.company_name || company?.company_name || '';
@@ -282,7 +299,7 @@ class InvoiceModel {
             if (existing) return existing;
           }
           if (!data.doc_number && attempt < 3) {
-            newRecord.doc_number = await this.getNextNumber(docType);
+            newRecord.doc_number = await this.getNextNumber(docType, data.issue_date);
             continue;
           }
         }
@@ -383,19 +400,11 @@ class InvoiceModel {
     if (!cleanId) return null;
     const isMock = !getDbStatus().isMySQL;
     if (isMock) {
-      return (inMemoryStore.invoices || []).find(i => i.payment_id === cleanId) || null;
+      return normalizeRetrievedDocument((inMemoryStore.invoices || []).find(i => i.payment_id === cleanId) || null);
     }
     const rows = await query('SELECT * FROM `invoices` WHERE `payment_id` = ? LIMIT 1', [cleanId]);
     if (rows && rows.length > 0) {
-      const doc = rows[0];
-      if (typeof doc.items === 'string') {
-        try {
-          doc.items = JSON.parse(doc.items);
-        } catch {
-          doc.items = [];
-        }
-      }
-      return doc;
+      return normalizeRetrievedDocument(rows[0]);
     }
     return null;
   }
@@ -409,19 +418,11 @@ class InvoiceModel {
     if (!cleanId) return null;
     const isMock = !getDbStatus().isMySQL;
     if (isMock) {
-      return (inMemoryStore.invoices || []).find(i => i.order_id === cleanId) || null;
+      return normalizeRetrievedDocument((inMemoryStore.invoices || []).find(i => i.order_id === cleanId) || null);
     }
     const rows = await query('SELECT * FROM `invoices` WHERE `order_id` = ? LIMIT 1', [cleanId]);
     if (rows && rows.length > 0) {
-      const doc = rows[0];
-      if (typeof doc.items === 'string') {
-        try {
-          doc.items = JSON.parse(doc.items);
-        } catch {
-          doc.items = [];
-        }
-      }
-      return doc;
+      return normalizeRetrievedDocument(rows[0]);
     }
     return null;
   }
@@ -464,7 +465,8 @@ class InvoiceModel {
     const quote = await this.getById(quotationId);
     if (!quote) throw new Error('Quotation not found');
 
-    const nextInvoiceNumber = await this.getNextNumber('invoice');
+    const todayStr = new Date().toISOString().split('T')[0];
+    const nextInvoiceNumber = await this.getNextNumber('invoice', todayStr);
 
     // Create the invoice copying all services and client details
     const invoiceData = {
@@ -472,7 +474,7 @@ class InvoiceModel {
       id: undefined,
       doc_type: 'invoice',
       doc_number: nextInvoiceNumber,
-      issue_date: new Date().toISOString().split('T')[0],
+      issue_date: todayStr,
       status: 'unpaid',
       converted_from_id: quote.id,
       payment_id: null,
