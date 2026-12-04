@@ -190,6 +190,8 @@ CREATE TABLE IF NOT EXISTS `invoices` (
   `currency_symbol` VARCHAR(10) DEFAULT '₹',
   `notes` TEXT DEFAULT NULL,
   `terms` TEXT DEFAULT NULL,
+  `tenure_type` VARCHAR(20) DEFAULT '',
+  `tenure_details` LONGTEXT DEFAULT NULL,
   `converted_from_id` INT DEFAULT NULL,
   `payment_id` VARCHAR(100) DEFAULT NULL,
   `order_id` VARCHAR(100) DEFAULT NULL,

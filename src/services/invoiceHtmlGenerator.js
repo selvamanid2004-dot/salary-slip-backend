@@ -152,6 +152,26 @@ function generateInvoiceHtml(invoice, company) {
     .map(t => t.trim())
     .filter(Boolean);
 
+  // Parse Tenure Option ('dnt' | 'tenure' | '') & Month-wise Tenure Details
+  const tenureType = String(invoice.tenure_type || '').trim().toLowerCase();
+  let tenureEntries = [];
+  if (tenureType === 'tenure') {
+    let parsedTenure = [];
+    if (Array.isArray(invoice.tenure_details)) {
+      parsedTenure = invoice.tenure_details;
+    } else if (typeof invoice.tenure_details === 'string' && invoice.tenure_details.trim()) {
+      try {
+        const json = JSON.parse(invoice.tenure_details);
+        if (Array.isArray(json)) parsedTenure = json;
+      } catch {
+        parsedTenure = [];
+      }
+    }
+    tenureEntries = parsedTenure.filter(
+      e => e && (String(e.month_label || '').trim() || String(e.service_name || '').trim() || String(e.months ?? '').trim() || String(e.details || '').trim())
+    );
+  }
+
   // Filter unwanted sentence from notes if present
   const cleanedNotes = (invoice.notes || '')
     .replace(/Thank you for your business\.\s*Net payable within 15 days\./gi, '')
@@ -637,6 +657,9 @@ function generateInvoiceHtml(invoice, company) {
               : hasProducts
                 ? `<div><strong>Category:</strong> Product Supply</div>`
                 : `<div><strong>SAC Code:</strong> 9983 (IT Services)</div>`) : ''}
+            ${(tenureType === 'dnt' || tenureType === 'tenure')
+              ? `<div><strong>Tenure Option:</strong> ${tenureType === 'dnt' ? 'DNT' : 'Tenure (Month-wise)'}</div>`
+              : ''}
             ${cleanedNotes ? `<div style="margin-top: 8px; font-style: italic; color: #4b5563; border-top: 1px dashed #d1d5db; padding-top: 6px;">"${escapeHtml(cleanedNotes)}"</div>` : ''}
           </div>
         </td>
@@ -646,6 +669,37 @@ function generateInvoiceHtml(invoice, company) {
     <!-- Services & Products Tables -->
     ${renderItemsTable(serviceItems, 'service', hasServices && hasProducts)}
     ${renderItemsTable(productItems, 'product', hasServices && hasProducts)}
+
+    <!-- Month-wise Tenure Schedule -->
+    ${tenureType === 'tenure' && tenureEntries.length > 0 ? `
+      <div class="section-label" style="margin-bottom: 6px;">Tenure Schedule (Month-wise)</div>
+      <table class="items-table">
+        <thead>
+          <tr>
+            <th style="width: 6%; background: #1e3a8a;" class="text-center">#</th>
+            <th style="width: 22%; background: #1e3a8a;">Month / Period</th>
+            <th style="width: 28%; background: #1e3a8a;">Service</th>
+            <th style="width: 16%; background: #1e3a8a;" class="text-center">Duration</th>
+            <th style="width: 28%; background: #1e3a8a;">Details</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${tenureEntries.map((entry, idx) => {
+            const mRaw = String(entry.months ?? '').trim();
+            const durationText = mRaw ? `${mRaw} ${Number(mRaw) === 1 ? 'Month' : 'Months'}` : '—';
+            return `
+              <tr>
+                <td class="text-center" style="color: #4b5563;">${idx + 1}</td>
+                <td><div class="service-name">${escapeHtml(entry.month_label || '—')}</div></td>
+                <td>${escapeHtml(entry.service_name || '—')}</td>
+                <td class="text-center" style="color: #1e3a8a; font-weight: 800;">${escapeHtml(durationText)}</td>
+                <td>${escapeHtml(entry.details || '—')}</td>
+              </tr>
+            `;
+          }).join('')}
+        </tbody>
+      </table>
+    ` : ''}
 
     <!-- Financials & Bank Details -->
     <table class="bottom-section">

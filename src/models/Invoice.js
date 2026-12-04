@@ -17,6 +17,39 @@ function getIndianFinancialYear(dateInput = new Date()) {
   return `${startYear}-${startYear + 1}`;
 }
 
+function normalizeTenureData(rawType, rawDetails) {
+  const normalized = String(rawType || '').trim().toLowerCase();
+  const tenureType = normalized === 'dnt' || normalized === 'tenure' ? normalized : '';
+
+  let parsed = [];
+  if (Array.isArray(rawDetails)) {
+    parsed = rawDetails;
+  } else if (typeof rawDetails === 'string' && rawDetails.trim()) {
+    try {
+      const json = JSON.parse(rawDetails);
+      if (Array.isArray(json)) parsed = json;
+    } catch {
+      parsed = [];
+    }
+  }
+
+  const tenureDetails = tenureType === 'tenure'
+    ? parsed
+        .map((entry, idx) => ({
+          id: entry?.id || `tenure-${idx + 1}`,
+          month_label: String(entry?.month_label || '').trim(),
+          service_name: String(entry?.service_name || '').trim(),
+          months: entry?.months !== undefined && entry?.months !== null && String(entry.months).trim() !== ''
+            ? String(entry.months).trim()
+            : '',
+          details: String(entry?.details || '').trim()
+        }))
+        .filter(e => e.month_label || e.service_name || e.months || e.details)
+    : [];
+
+  return { tenure_type: tenureType, tenure_details: tenureDetails };
+}
+
 function normalizeRetrievedDocument(doc) {
   if (!doc) return null;
   if (typeof doc.items === 'string') {
@@ -26,6 +59,9 @@ function normalizeRetrievedDocument(doc) {
       doc.items = [];
     }
   }
+  const { tenure_type, tenure_details } = normalizeTenureData(doc.tenure_type, doc.tenure_details);
+  doc.tenure_type = tenure_type;
+  doc.tenure_details = tenure_details;
   if (doc.bill_type === 'gst' && doc.tax_type !== 'igst') {
     if (doc.cgst_rate === undefined || doc.sgst_rate === undefined) {
       const taxable = Math.max(0, (Number(doc.subtotal) || 0) - (Number(doc.discount_amount) || 0));
@@ -239,6 +275,7 @@ class InvoiceModel {
       currency_symbol: data.currency_symbol || company?.currency_symbol || '₹',
       notes: data.notes || '',
       terms: data.terms || '',
+      ...normalizeTenureData(data.tenure_type, data.tenure_details),
       converted_from_id: data.converted_from_id || null,
       payment_id: data.payment_id ? String(data.payment_id).trim() : null,
       order_id: data.order_id ? String(data.order_id).trim() : null,
@@ -269,9 +306,9 @@ class InvoiceModel {
         bank_name, bank_account_no, bank_ifsc, bank_branch, bank_account_holder, bank_upi_id,
         items, subtotal, discount_rate, discount_amount, tax_type, gst_rate,
         cgst_amount, sgst_amount, igst_amount, total_tax, grand_total, grand_total_in_words,
-        currency_symbol, notes, terms, converted_from_id,
+        currency_symbol, notes, terms, tenure_type, tenure_details, converted_from_id,
         payment_id, order_id, payment_method
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
 
     // Retry doc_number collision up to 3 times if concurrent invoices generate the same sequence
@@ -285,7 +322,7 @@ class InvoiceModel {
         newRecord.bank_name, newRecord.bank_account_no, newRecord.bank_ifsc, newRecord.bank_branch, newRecord.bank_account_holder, newRecord.bank_upi_id,
         JSON.stringify(newRecord.items), newRecord.subtotal, newRecord.discount_rate, newRecord.discount_amount, newRecord.tax_type, newRecord.gst_rate,
         newRecord.cgst_amount, newRecord.sgst_amount, newRecord.igst_amount, newRecord.total_tax, newRecord.grand_total, newRecord.grand_total_in_words,
-        newRecord.currency_symbol, newRecord.notes, newRecord.terms, newRecord.converted_from_id,
+        newRecord.currency_symbol, newRecord.notes, newRecord.terms, newRecord.tenure_type, JSON.stringify(newRecord.tenure_details), newRecord.converted_from_id,
         newRecord.payment_id, newRecord.order_id, newRecord.payment_method
       ];
 
@@ -317,6 +354,7 @@ class InvoiceModel {
 
     const merged = { ...existing, ...data };
     const financials = calculateInvoiceFinancials(merged);
+    const normalizedTenure = normalizeTenureData(merged.tenure_type, merged.tenure_details);
 
     const isMock = !getDbStatus().isMySQL;
     if (isMock) {
@@ -324,6 +362,7 @@ class InvoiceModel {
       if (idx !== -1) {
         inMemoryStore.invoices[idx] = {
           ...merged,
+          ...normalizedTenure,
           items: financials.items,
           subtotal: financials.subtotal,
           discount_rate: financials.discount_rate,
@@ -351,7 +390,7 @@ class InvoiceModel {
         bank_name = ?, bank_account_no = ?, bank_ifsc = ?, bank_branch = ?, bank_account_holder = ?, bank_upi_id = ?,
         items = ?, subtotal = ?, discount_rate = ?, discount_amount = ?, tax_type = ?, gst_rate = ?,
         cgst_amount = ?, sgst_amount = ?, igst_amount = ?, total_tax = ?, grand_total = ?, grand_total_in_words = ?,
-        currency_symbol = ?, notes = ?, terms = ?
+        currency_symbol = ?, notes = ?, terms = ?, tenure_type = ?, tenure_details = ?
       WHERE id = ?
     `;
 
@@ -364,7 +403,7 @@ class InvoiceModel {
       merged.bank_name, merged.bank_account_no, merged.bank_ifsc, merged.bank_branch, merged.bank_account_holder, merged.bank_upi_id,
       JSON.stringify(financials.items), financials.subtotal, financials.discount_rate, financials.discount_amount, financials.tax_type, financials.gst_rate,
       financials.cgst_amount, financials.sgst_amount, financials.igst_amount, financials.total_tax, financials.grand_total, financials.grand_total_in_words,
-      merged.currency_symbol, merged.notes, merged.terms,
+      merged.currency_symbol, merged.notes, merged.terms, normalizedTenure.tenure_type, JSON.stringify(normalizedTenure.tenure_details),
       id
     ];
 

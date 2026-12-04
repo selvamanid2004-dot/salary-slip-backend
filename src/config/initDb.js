@@ -405,6 +405,7 @@ const seedPayrolls = [
 let initPromise = null;
 let invoicePaymentColsChecked = false;
 let invoiceDocNumberIdxChecked = false;
+let invoiceTenureColsChecked = false;
 let vendorRecordTableChecked = false;
 let companyAddressColsChecked = false;
 
@@ -571,6 +572,34 @@ async function ensureInvoiceDocNumberIndex() {
   }
 }
 
+/**
+ * Ensures tenure_type and tenure_details columns exist on the invoices table.
+ */
+async function ensureInvoiceTenureColumns() {
+  if (invoiceTenureColsChecked) return;
+  const dbStatus = require('./database').getDbStatus();
+  if (!dbStatus.isMySQL) return;
+
+  try {
+    const cols = await query('SHOW COLUMNS FROM `invoices`');
+    const colNames = new Set((cols || []).map(c => c.Field));
+    const alterParts = [];
+    if (!colNames.has('tenure_type')) {
+      alterParts.push("ADD COLUMN `tenure_type` VARCHAR(20) DEFAULT ''");
+    }
+    if (!colNames.has('tenure_details')) {
+      alterParts.push('ADD COLUMN `tenure_details` LONGTEXT DEFAULT NULL');
+    }
+    if (alterParts.length > 0) {
+      await query(`ALTER TABLE \`invoices\` ${alterParts.join(', ')}`);
+      logger.info(`[MySQL] Added tenure columns to invoices table (${alterParts.length} column(s)).`);
+    }
+    invoiceTenureColsChecked = true;
+  } catch (err) {
+    logger.warn(`[MySQL] ensureInvoiceTenureColumns check failed: ${err.message}`);
+  }
+}
+
 async function waitForDatabaseReady() {
   if (initPromise) {
     return initPromise;
@@ -649,6 +678,14 @@ async function _runInitializeDatabase() {
         }
       } else {
         invoiceDocNumberIdxChecked = true;
+      }
+      if (!(await isMetaSet('invoice_tenure_cols_v1'))) {
+        await ensureInvoiceTenureColumns();
+        if (invoiceTenureColsChecked) {
+          await setMeta('invoice_tenure_cols_v1', 'true');
+        }
+      } else {
+        invoiceTenureColsChecked = true;
       }
       if (!(await isMetaSet('vendor_record_table_v1'))) {
         await ensureVendorTables();
