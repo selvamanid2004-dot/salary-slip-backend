@@ -133,28 +133,55 @@ function calculateInvoiceFinancials(data) {
   const billType = data.bill_type === 'non_gst' ? 'non_gst' : 'gst';
   const rawItems = Array.isArray(data.items) ? data.items : [];
 
-  // Normalize items (supports both services and products, predefined or manually entered)
+  // Normalize items (services keep manual amount without qty/tenure multiplication; products use qty * rate)
   let subtotal = 0;
   const items = rawItems.map((item, index) => {
     const itemType = item.item_type === 'product' ? 'product' : 'service';
+    const defaultTitle = itemType === 'product' ? 'Product' : 'IT Service';
+    const sacCode = item.sac_code !== undefined && item.sac_code !== null && String(item.sac_code).trim() !== ''
+      ? String(item.sac_code).trim()
+      : '';
+
+    if (itemType === 'service') {
+      const metricType = item.metric_type === 'tenure' ? 'tenure' : 'qnt';
+      const tenure = metricType === 'tenure' ? String(item.tenure || '').trim() : '';
+      const qtyRaw = item.qty !== undefined && item.qty !== null && String(item.qty).trim() !== ''
+        ? (Number.isNaN(Number(item.qty)) ? String(item.qty).trim() : Math.max(0, parseFloat(item.qty)))
+        : '';
+      const rawAmount = item.rate !== undefined && item.rate !== ''
+        ? item.rate
+        : (item.charge !== undefined && item.charge !== '' ? item.charge : (item.amount ?? 0));
+      const manualAmount = Math.round(Math.max(0, parseFloat(rawAmount) || 0) * 100) / 100;
+      subtotal += manualAmount;
+
+      return {
+        id: item.id || index + 1,
+        item_type: 'service',
+        service_title: (item.service_title || item.title || item.product_name || defaultTitle).trim(),
+        description: (item.description || '').trim(),
+        sac_code: sacCode,
+        metric_type: metricType,
+        qty: qtyRaw,
+        tenure,
+        unit: item.unit || 'Service',
+        rate: manualAmount,
+        amount: manualAmount
+      };
+    }
+
     const qty = Math.max(0, parseFloat(item.qty !== undefined && item.qty !== '' ? item.qty : 1) || 0);
     const rate = Math.max(0, parseFloat(item.rate !== undefined ? item.rate : (item.charge ?? 0)) || 0);
     const amount = Math.round((qty * rate) * 100) / 100;
     subtotal += amount;
 
-    const defaultTitle = itemType === 'product' ? 'Product' : 'IT Service';
-    const defaultCode = '';
-
     return {
       id: item.id || index + 1,
-      item_type: itemType,
+      item_type: 'product',
       service_title: (item.service_title || item.title || item.product_name || defaultTitle).trim(),
       description: (item.description || '').trim(),
-      sac_code: item.sac_code !== undefined && item.sac_code !== null && String(item.sac_code).trim() !== ''
-        ? String(item.sac_code).trim()
-        : defaultCode,
+      sac_code: sacCode,
       qty,
-      unit: item.unit || (itemType === 'product' ? 'Unit' : 'Service'),
+      unit: item.unit || 'Unit',
       rate,
       amount
     };
