@@ -202,6 +202,16 @@ function generateInvoiceHtml(invoice, company) {
     .map(t => t.trim())
     .filter(Boolean);
 
+  // Dynamic density scaling so standard/medium docs keep Signature on Page 1
+  const totalDescChars = items.reduce((acc, it) => acc + String(it.description || '').length, 0);
+  const contentWeight =
+    items.length * 2 +
+    termsLines.length +
+    (hasServices && hasProducts ? 2 : 0) +
+    Math.floor(totalDescChars / 140);
+  const isTight = contentWeight >= 16;
+  const isCompact = !isTight && contentWeight >= 8;
+
   // Filter unwanted sentence from notes if present
   const cleanedNotes = (invoice.notes || '')
     .replace(/Thank you for your business\.\s*Net payable within 15 days\./gi, '')
@@ -216,7 +226,7 @@ function generateInvoiceHtml(invoice, company) {
   <style>
     @page {
       size: A4 portrait;
-      margin: 10mm 12mm 12mm 12mm;
+      margin: ${isTight ? '6mm 8mm' : '8mm 10mm'};
     }
     * {
       box-sizing: border-box;
@@ -226,9 +236,9 @@ function generateInvoiceHtml(invoice, company) {
     }
     body {
       font-family: "Times New Roman", Times, serif;
-      font-size: 13.5px;
+      font-size: ${isTight ? '11.5px' : isCompact ? '12.5px' : '13px'};
       font-weight: 700;
-      line-height: 1.5;
+      line-height: ${isTight ? '1.32' : isCompact ? '1.38' : '1.44'};
       color: #0f172a;
       background: #ffffff;
       -webkit-print-color-adjust: exact;
@@ -237,7 +247,7 @@ function generateInvoiceHtml(invoice, company) {
     .invoice-container {
       width: 800px;
       margin: 0 auto;
-      padding: 30px 36px;
+      padding: ${isTight ? '14px 22px' : isCompact ? '18px 26px' : '24px 32px'};
       background: #ffffff;
     }
 
@@ -245,47 +255,47 @@ function generateInvoiceHtml(invoice, company) {
     .header-table {
       width: 100%;
       border-collapse: collapse;
-      margin-bottom: 16px;
+      margin-bottom: ${isTight ? '6px' : isCompact ? '8px' : '12px'};
     }
     .header-table td {
       vertical-align: top;
     }
     .company-logo {
-      max-height: 120px;
-      max-width: 280px;
+      max-height: ${isTight ? '60px' : isCompact ? '74px' : '92px'};
+      max-width: 250px;
       width: auto;
       height: auto;
       object-fit: contain;
-      margin-bottom: 10px;
+      margin-bottom: ${isTight ? '6px' : isCompact ? '8px' : '10px'};
       display: block;
     }
     .company-name {
-      font-size: 23px;
+      font-size: ${isTight ? '19px' : isCompact ? '20.5px' : '22px'};
       font-weight: 900;
       color: #0f172a;
       letter-spacing: 0.01em;
       line-height: 1.2;
     }
     .company-tagline {
-      font-size: 13.5px;
+      font-size: ${isTight ? '11.5px' : isCompact ? '12.5px' : '13px'};
       font-weight: 700;
       color: #1e293b;
       font-style: italic;
-      margin-top: 3px;
+      margin-top: 2px;
     }
     .company-info {
-      font-size: 13.5px;
+      font-size: ${isTight ? '11.5px' : isCompact ? '12.5px' : '13px'};
       font-weight: 700;
       color: #0f172a;
-      margin-top: 8px;
-      line-height: 1.55;
+      margin-top: 5px;
+      line-height: ${isTight ? '1.32' : isCompact ? '1.38' : '1.44'};
     }
     .doc-title-block {
       text-align: right;
     }
     .doc-badge {
       display: inline-block;
-      font-size: 23px;
+      font-size: ${isTight ? '19px' : isCompact ? '20.5px' : '22px'};
       font-weight: 900;
       letter-spacing: 0.04em;
       color: ${isGst ? '#1e3a8a' : '#065f46'};
@@ -296,21 +306,21 @@ function generateInvoiceHtml(invoice, company) {
       background: ${isGst ? '#eff6ff' : '#ecfdf5'};
       color: ${isGst ? '#1e40af' : '#047857'};
       border: 1.5px solid ${isGst ? '#93c5fd' : '#6ee7b7'};
-      padding: 3px 10px;
+      padding: 2px 9px;
       border-radius: 3px;
-      font-size: 11.5px;
+      font-size: 11px;
       font-weight: 800;
       text-transform: uppercase;
-      margin-top: 5px;
+      margin-top: 4px;
     }
     .doc-meta-table {
-      margin-top: 14px;
+      margin-top: 10px;
       margin-left: auto;
       border-collapse: collapse;
-      font-size: 13.5px;
+      font-size: ${isTight ? '11.5px' : isCompact ? '12.5px' : '13px'};
     }
     .doc-meta-table td {
-      padding: 3px 6px;
+      padding: 2px 6px;
     }
     .doc-meta-label {
       color: #1e293b;
@@ -326,17 +336,17 @@ function generateInvoiceHtml(invoice, company) {
     .divider {
       height: 2px;
       background: #e5e7eb;
-      margin: 14px 0 18px 0;
+      margin: ${isTight ? '6px 0 8px 0' : isCompact ? '8px 0 12px 0' : '10px 0 14px 0'};
     }
 
     /* Client and Billing Information */
     .bill-to-grid {
       width: 100%;
       border-collapse: separate;
-      border-spacing: 14px 0;
-      margin-bottom: 20px;
-      margin-left: -14px;
-      margin-right: -14px;
+      border-spacing: 12px 0;
+      margin-bottom: ${isTight ? '10px' : isCompact ? '12px' : '14px'};
+      margin-left: -12px;
+      margin-right: -12px;
     }
     .bill-to-box {
       width: 58%;
@@ -344,7 +354,7 @@ function generateInvoiceHtml(invoice, company) {
       background: #f9fafb;
       border: 1px solid #e5e7eb;
       border-radius: 6px;
-      padding: 14px 16px;
+      padding: ${isTight ? '8px 10px' : isCompact ? '10px 12px' : '12px 14px'};
     }
     .bank-quick-box {
       width: 42%;
@@ -352,49 +362,62 @@ function generateInvoiceHtml(invoice, company) {
       background: #f9fafb;
       border: 1px solid #e5e7eb;
       border-radius: 6px;
-      padding: 14px 16px;
+      padding: ${isTight ? '8px 10px' : isCompact ? '10px 12px' : '12px 14px'};
     }
     .section-label {
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 800;
       letter-spacing: 0.08em;
       text-transform: uppercase;
       color: #1e3a8a;
-      margin-bottom: 6px;
+      margin-bottom: 4px;
     }
     .client-title {
-      font-size: 16.5px;
+      font-size: 15.5px;
       font-weight: 800;
       color: #0f172a;
     }
     .client-company {
-      font-size: 14px;
+      font-size: ${isTight ? '11.5px' : isCompact ? '12.5px' : '13px'};
       font-weight: 700;
       color: #1e293b;
       margin-top: 2px;
     }
     .client-detail-text {
-      font-size: 13.5px;
+      font-size: ${isTight ? '11.5px' : isCompact ? '12.5px' : '13px'};
       font-weight: 700;
       color: #1e293b;
-      margin-top: 5px;
-      line-height: 1.5;
+      margin-top: 4px;
+      line-height: ${isTight ? '1.32' : isCompact ? '1.38' : '1.44'};
     }
 
     /* IT Services Line Items Table */
     .items-table {
       width: 100%;
       border-collapse: collapse;
-      margin-bottom: 20px;
+      margin-bottom: ${isTight ? '10px' : isCompact ? '12px' : '14px'};
+    }
+    .items-table thead {
+      display: table-header-group;
+    }
+    .items-table tr,
+    .words-box,
+    .bank-card,
+    .totals-table,
+    .terms-item,
+    .footer-section,
+    .sign-box {
+      break-inside: avoid;
+      page-break-inside: avoid;
     }
     .items-table th {
       background: #111827;
       color: #ffffff;
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.04em;
-      padding: 9px 10px;
+      padding: ${isTight ? '6px 8px' : isCompact ? '7px 9px' : '8px 10px'};
       text-align: left;
     }
     .items-table th.text-right,
@@ -406,10 +429,10 @@ function generateInvoiceHtml(invoice, company) {
       text-align: center;
     }
     .items-table td {
-      padding: 10px 10px;
+      padding: ${isTight ? '5px 8px' : isCompact ? '6px 9px' : '8px 10px'};
       border-bottom: 1px solid #cbd5e1;
       vertical-align: top;
-      font-size: 13.5px;
+      font-size: ${isTight ? '11.5px' : isCompact ? '12.5px' : '13px'};
       font-weight: 700;
       color: #0f172a;
     }
@@ -419,13 +442,13 @@ function generateInvoiceHtml(invoice, company) {
     .service-name {
       font-weight: 800;
       color: #0f172a;
-      font-size: 14px;
+      font-size: ${isTight ? '12.5px' : isCompact ? '13px' : '13.5px'};
     }
     .service-desc {
-      font-size: 12.5px;
+      font-size: ${isTight ? '11px' : isCompact ? '11.5px' : '12px'};
       font-weight: 700;
       color: #1e293b;
-      margin-top: 3px;
+      margin-top: 2px;
       white-space: pre-line;
     }
     .sac-badge {
@@ -548,34 +571,34 @@ function generateInvoiceHtml(invoice, company) {
 
     /* Terms & Conditions */
     .terms-card {
-      margin-top: 18px;
+      margin-top: ${isTight ? '8px' : isCompact ? '10px' : '14px'};
       border: 1px solid #cbd5e1;
       border-radius: 6px;
-      padding: 12px 16px;
+      padding: ${isTight ? '8px 12px' : isCompact ? '9px 14px' : '10px 14px'};
       background: #f9fafb;
     }
     .terms-title {
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 800;
       text-transform: uppercase;
       letter-spacing: 0.06em;
       color: #1e3a8a;
-      margin-bottom: 6px;
+      margin-bottom: 5px;
     }
     .terms-list {
-      font-size: 12.5px;
+      font-size: ${isTight ? '11px' : isCompact ? '11.5px' : '12px'};
       font-weight: 700;
       color: #0f172a;
-      line-height: 1.55;
+      line-height: ${isTight ? '1.32' : isCompact ? '1.38' : '1.44'};
     }
     .terms-item {
-      margin-bottom: 3px;
+      margin-bottom: 2px;
     }
 
     /* Footer: Authorized Signatory */
     .footer-section {
-      margin-top: 36px;
-      padding-top: 20px;
+      margin-top: ${isTight ? '10px' : isCompact ? '14px' : '20px'};
+      padding-top: ${isTight ? '4px' : isCompact ? '6px' : '10px'};
       display: flex;
       justify-content: flex-end;
       align-items: flex-end;

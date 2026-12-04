@@ -4,7 +4,7 @@
  * Seamlessly works with MySQL / TiDB and the resilient in-memory fallback store.
  */
 
-const { query, inMemoryStore, getDbStatus } = require('../config/database');
+const { query, withTransaction, inMemoryStore, getDbStatus } = require('../config/database');
 const CompanyModel = require('./Company');
 const { calculateInvoiceFinancials } = require('../services/billingCalculator');
 
@@ -82,6 +82,76 @@ function normalizeRetrievedDocument(doc) {
 
 class InvoiceModel {
   /**
+   * Computes the lowest available sequential document number starting from 001
+   * for a given doc_type and Indian Financial Year (April to March).
+   */
+  static findNextAvailableNumberFromRows(docType, dateInput, rows) {
+    const normalizedType = docType === 'quotation' ? 'quotation' : 'invoice';
+    const fy = getIndianFinancialYear(dateInput);
+    const prefix = `AP/${fy}/`;
+    const escapedFy = fy.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const matchRegex = new RegExp(`^AP/${escapedFy}/(\\d+)$`, 'i');
+
+    const usedNumbers = new Set();
+    for (const row of rows || []) {
+      if (row.doc_type === normalizedType && row.doc_number) {
+        const m = String(row.doc_number).trim().match(matchRegex);
+        if (m) {
+          const val = parseInt(m[1], 10);
+          if (val > 0) usedNumbers.add(val);
+        }
+      }
+    }
+
+    let candidate = 1;
+    while (usedNumbers.has(candidate)) {
+      candidate++;
+    }
+
+    const nextSeq = String(candidate).padStart(3, '0');
+    return `${prefix}${nextSeq}`;
+  }
+
+  /**
+   * Generates a unique reassignment number for an existing record when another
+   * record is manually edited to take its number, preserving every record and
+   * keeping earlier gaps (e.g. 002) free for automatic sequential numbering.
+   */
+  static findReassignmentNumber(targetDocNumber, usedLowerSet, fallbackIssueDate) {
+    const cleanTarget = String(targetDocNumber || '').trim();
+    const apMatch = cleanTarget.match(/^AP\/(\d{4}-\d{4})\/(\d+)$/i);
+    if (apMatch) {
+      const fy = apMatch[1];
+      const targetSeq = Math.max(0, parseInt(apMatch[2], 10) || 0);
+      const padLen = Math.max(3, apMatch[2].length);
+      let candidate = targetSeq + 1;
+      while (usedLowerSet.has(`ap/${fy}/${String(candidate).padStart(padLen, '0')}`)) {
+        candidate++;
+      }
+      return `AP/${fy}/${String(candidate).padStart(padLen, '0')}`;
+    }
+
+    const trailingNumMatch = cleanTarget.match(/^(.*?)(\d+)$/);
+    if (trailingNumMatch) {
+      const basePrefix = trailingNumMatch[1];
+      const digitsStr = trailingNumMatch[2];
+      const padLen = digitsStr.length;
+      let candidate = Math.max(0, parseInt(digitsStr, 10) || 0) + 1;
+      while (usedLowerSet.has(`${basePrefix}${String(candidate).padStart(padLen, '0')}`.toLowerCase())) {
+        candidate++;
+      }
+      return `${basePrefix}${String(candidate).padStart(padLen, '0')}`;
+    }
+
+    const fy = getIndianFinancialYear(fallbackIssueDate || new Date());
+    let candidate = 1;
+    while (usedLowerSet.has(`ap/${fy}/${String(candidate).padStart(3, '0')}`)) {
+      candidate++;
+    }
+    return `AP/${fy}/${String(candidate).padStart(3, '0')}`;
+  }
+
+  /**
    * Generates the next sequential document number
    * Format: AP/YYYY-YYYY/001 (Indian Financial Year: April to March, separate per doc_type)
    */
@@ -89,39 +159,18 @@ class InvoiceModel {
     const normalizedType = docType === 'quotation' ? 'quotation' : 'invoice';
     const fy = getIndianFinancialYear(dateInput);
     const prefix = `AP/${fy}/`;
-    const escapedFy = fy.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const matchRegex = new RegExp(`^AP/${escapedFy}/(\\d+)$`);
     const isMock = !getDbStatus().isMySQL;
 
-    let maxNum = 0;
     if (isMock) {
-      const docs = inMemoryStore.invoices || [];
-      for (const doc of docs) {
-        if (doc.doc_type === normalizedType && doc.doc_number) {
-          const m = doc.doc_number.match(matchRegex);
-          if (m) {
-            const val = parseInt(m[1], 10);
-            if (val > maxNum) maxNum = val;
-          }
-        }
-      }
-    } else {
-      const rows = await query(
-        `SELECT doc_number FROM \`invoices\`
-         WHERE doc_type = ? AND doc_number LIKE ?`,
-        [normalizedType, `${prefix}%`]
-      );
-      for (const r of rows) {
-        const m = r.doc_number && r.doc_number.match(matchRegex);
-        if (m) {
-          const val = parseInt(m[1], 10);
-          if (val > maxNum) maxNum = val;
-        }
-      }
+      return this.findNextAvailableNumberFromRows(normalizedType, dateInput, inMemoryStore.invoices || []);
     }
 
-    const nextSeq = String(maxNum + 1).padStart(3, '0');
-    return `${prefix}${nextSeq}`;
+    const rows = await query(
+      `SELECT doc_type, doc_number FROM \`invoices\`
+       WHERE doc_type = ? AND doc_number LIKE ?`,
+      [normalizedType, `${prefix}%`]
+    );
+    return this.findNextAvailableNumberFromRows(normalizedType, dateInput, rows);
   }
 
   /**
@@ -210,9 +259,12 @@ class InvoiceModel {
     // Financial calculations
     const financials = calculateInvoiceFinancials(data);
 
-    // Document number
+    // Document number (clean duplicate check before insert if explicitly provided)
     const docType = data.doc_type === 'quotation' ? 'quotation' : 'invoice';
-    const docNumber = data.doc_number?.trim() || await this.getNextNumber(docType, data.issue_date);
+    const hasExplicitNumber = Boolean(data.doc_number && String(data.doc_number).trim());
+    const docNumber = hasExplicitNumber
+      ? String(data.doc_number).trim()
+      : await this.getNextNumber(docType, data.issue_date);
 
     // Company Snapshot
     const compName = data.company_name || company?.company_name || '';
@@ -291,12 +343,38 @@ class InvoiceModel {
         const existingMock = inMemoryStore.invoices.find(i => i.payment_id === newRecord.payment_id);
         if (existingMock) return existingMock;
       }
+      if (hasExplicitNumber) {
+        const duplicateMock = inMemoryStore.invoices.find(
+          i => i.doc_type === docType && String(i.doc_number || '').trim().toLowerCase() === docNumber.toLowerCase()
+        );
+        if (duplicateMock) {
+          const dupErr = new Error(
+            `${docType === 'quotation' ? 'Quotation' : 'Invoice'} number "${docNumber}" already exists. Please use a different number or edit the existing record.`
+          );
+          dupErr.statusCode = 400;
+          throw dupErr;
+        }
+      }
       const newId = inMemoryStore.invoices.length > 0
         ? Math.max(...inMemoryStore.invoices.map(i => i.id)) + 1
         : 1;
       newRecord.id = newId;
       inMemoryStore.invoices.push(newRecord);
       return newRecord;
+    }
+
+    if (hasExplicitNumber) {
+      const existingDup = await query(
+        'SELECT id FROM `invoices` WHERE doc_type = ? AND LOWER(doc_number) = LOWER(?) LIMIT 1',
+        [docType, docNumber]
+      );
+      if (existingDup && existingDup.length > 0) {
+        const dupErr = new Error(
+          `${docType === 'quotation' ? 'Quotation' : 'Invoice'} number "${docNumber}" already exists. Please use a different number or edit the existing record.`
+        );
+        dupErr.statusCode = 400;
+        throw dupErr;
+      }
     }
 
     const insertSql = `
@@ -347,70 +425,148 @@ class InvoiceModel {
   }
 
   /**
-   * Updates an existing invoice or quotation
+   * Updates an existing invoice or quotation.
+   * Supports manually editing doc_number without throwing Unique Key errors:
+   * if another record of the same doc_type holds the target number, that
+   * existing record is preserved intact and reassigned to the next free number.
    */
   static async update(id, data) {
     const existing = await this.getById(id);
     if (!existing) return null;
 
     const merged = { ...existing, ...data };
+    const targetDocType = merged.doc_type === 'quotation' ? 'quotation' : 'invoice';
+    const targetDocNumber = String(merged.doc_number || existing.doc_number || '').trim() || existing.doc_number;
+    merged.doc_type = targetDocType;
+    merged.doc_number = targetDocNumber;
+
     const financials = calculateInvoiceFinancials(merged);
     const normalizedTenure = normalizeTenureData(merged.tenure_type, merged.tenure_details);
 
     const isMock = !getDbStatus().isMySQL;
     if (isMock) {
-      const idx = inMemoryStore.invoices.findIndex(i => Number(i.id) === Number(id));
-      if (idx !== -1) {
-        inMemoryStore.invoices[idx] = {
-          ...merged,
-          ...normalizedTenure,
-          items: financials.items,
-          subtotal: financials.subtotal,
-          discount_rate: financials.discount_rate,
-          discount_amount: financials.discount_amount,
-          tax_type: financials.tax_type,
-          gst_rate: financials.gst_rate,
-          cgst_amount: financials.cgst_amount,
-          sgst_amount: financials.sgst_amount,
-          igst_amount: financials.igst_amount,
-          total_tax: financials.total_tax,
-          round_off: financials.round_off,
-          grand_total: financials.grand_total,
-          grand_total_in_words: financials.grand_total_in_words,
+      const list = inMemoryStore.invoices || [];
+      const idx = list.findIndex(i => Number(i.id) === Number(id));
+      if (idx === -1) return null;
+
+      let reassignedConflict = null;
+      const usedLowerSet = new Set([targetDocNumber.toLowerCase()]);
+      let conflictIdx = -1;
+      for (let i = 0; i < list.length; i++) {
+        if (Number(list[i].id) === Number(id)) continue;
+        if (list[i].doc_type === targetDocType && list[i].doc_number) {
+          const lower = String(list[i].doc_number).trim().toLowerCase();
+          usedLowerSet.add(lower);
+          if (lower === targetDocNumber.toLowerCase()) {
+            conflictIdx = i;
+          }
+        }
+      }
+
+      if (conflictIdx !== -1) {
+        const conflictRow = list[conflictIdx];
+        const reassignedNum = this.findReassignmentNumber(targetDocNumber, usedLowerSet, conflictRow.issue_date);
+        reassignedConflict = {
+          id: conflictRow.id,
+          from: conflictRow.doc_number,
+          to: reassignedNum
+        };
+        list[conflictIdx] = {
+          ...conflictRow,
+          doc_number: reassignedNum,
           updated_at: new Date().toISOString()
         };
-        return inMemoryStore.invoices[idx];
       }
-      return null;
+
+      list[idx] = {
+        ...merged,
+        ...normalizedTenure,
+        items: financials.items,
+        subtotal: financials.subtotal,
+        discount_rate: financials.discount_rate,
+        discount_amount: financials.discount_amount,
+        tax_type: financials.tax_type,
+        gst_rate: financials.gst_rate,
+        cgst_amount: financials.cgst_amount,
+        sgst_amount: financials.sgst_amount,
+        igst_amount: financials.igst_amount,
+        total_tax: financials.total_tax,
+        round_off: financials.round_off,
+        grand_total: financials.grand_total,
+        grand_total_in_words: financials.grand_total_in_words,
+        updated_at: new Date().toISOString()
+      };
+      const saved = { ...list[idx] };
+      if (reassignedConflict) saved._reassignedConflict = reassignedConflict;
+      return saved;
     }
 
-    const updateSql = `
-      UPDATE \`invoices\` SET
-        doc_type = ?, doc_number = ?, bill_type = ?, issue_date = ?, due_date = ?, status = ?,
-        client_name = ?, client_company = ?, client_email = ?, client_phone = ?, client_address = ?, client_city = ?, client_state = ?, client_pincode = ?, client_gstin = ?,
-        company_name = ?, company_address = ?, company_phone = ?, company_email = ?, company_gstin = ?, company_pan = ?, company_logo = ?,
-        bank_name = ?, bank_account_no = ?, bank_ifsc = ?, bank_branch = ?, bank_account_holder = ?, bank_upi_id = ?,
-        items = ?, subtotal = ?, discount_rate = ?, discount_amount = ?, tax_type = ?, gst_rate = ?,
-        cgst_amount = ?, sgst_amount = ?, igst_amount = ?, total_tax = ?, round_off = ?, grand_total = ?, grand_total_in_words = ?,
-        currency_symbol = ?, notes = ?, terms = ?, tenure_type = ?, tenure_details = ?
-      WHERE id = ?
-    `;
+    const reassignedConflict = await withTransaction(async (txQuery) => {
+      const otherRows = await txQuery(
+        'SELECT id, doc_number, issue_date FROM `invoices` WHERE doc_type = ? AND id != ?',
+        [targetDocType, Number(id)]
+      );
 
-    const params = [
-      merged.doc_type, merged.doc_number, financials.bill_type, merged.issue_date, merged.due_date || null, merged.status,
-      merged.client_name, merged.client_company, merged.client_email, merged.client_phone, merged.client_address,
-      merged.client_city, merged.client_state, merged.client_pincode, merged.client_gstin,
-      merged.company_name, merged.company_address, merged.company_phone, merged.company_email, merged.company_gstin,
-      merged.company_pan, merged.company_logo,
-      merged.bank_name, merged.bank_account_no, merged.bank_ifsc, merged.bank_branch, merged.bank_account_holder, merged.bank_upi_id,
-      JSON.stringify(financials.items), financials.subtotal, financials.discount_rate, financials.discount_amount, financials.tax_type, financials.gst_rate,
-      financials.cgst_amount, financials.sgst_amount, financials.igst_amount, financials.total_tax, financials.round_off, financials.grand_total, financials.grand_total_in_words,
-      merged.currency_symbol, merged.notes, merged.terms, normalizedTenure.tenure_type, JSON.stringify(normalizedTenure.tenure_details),
-      id
-    ];
+      let conflictInfo = null;
+      const usedLowerSet = new Set([targetDocNumber.toLowerCase()]);
+      let conflictRow = null;
+      for (const row of otherRows || []) {
+        if (row.doc_number) {
+          const lower = String(row.doc_number).trim().toLowerCase();
+          usedLowerSet.add(lower);
+          if (lower === targetDocNumber.toLowerCase()) {
+            conflictRow = row;
+          }
+        }
+      }
 
-    await query(updateSql, params);
-    return this.getById(id);
+      if (conflictRow) {
+        const reassignedNum = this.findReassignmentNumber(targetDocNumber, usedLowerSet, conflictRow.issue_date);
+        await txQuery(
+          'UPDATE `invoices` SET doc_number = ? WHERE id = ?',
+          [reassignedNum, Number(conflictRow.id)]
+        );
+        conflictInfo = {
+          id: conflictRow.id,
+          from: conflictRow.doc_number,
+          to: reassignedNum
+        };
+      }
+
+      const updateSql = `
+        UPDATE \`invoices\` SET
+          doc_type = ?, doc_number = ?, bill_type = ?, issue_date = ?, due_date = ?, status = ?,
+          client_name = ?, client_company = ?, client_email = ?, client_phone = ?, client_address = ?, client_city = ?, client_state = ?, client_pincode = ?, client_gstin = ?,
+          company_name = ?, company_address = ?, company_phone = ?, company_email = ?, company_gstin = ?, company_pan = ?, company_logo = ?,
+          bank_name = ?, bank_account_no = ?, bank_ifsc = ?, bank_branch = ?, bank_account_holder = ?, bank_upi_id = ?,
+          items = ?, subtotal = ?, discount_rate = ?, discount_amount = ?, tax_type = ?, gst_rate = ?,
+          cgst_amount = ?, sgst_amount = ?, igst_amount = ?, total_tax = ?, round_off = ?, grand_total = ?, grand_total_in_words = ?,
+          currency_symbol = ?, notes = ?, terms = ?, tenure_type = ?, tenure_details = ?
+        WHERE id = ?
+      `;
+
+      const params = [
+        merged.doc_type, merged.doc_number, financials.bill_type, merged.issue_date, merged.due_date || null, merged.status,
+        merged.client_name, merged.client_company, merged.client_email, merged.client_phone, merged.client_address,
+        merged.client_city, merged.client_state, merged.client_pincode, merged.client_gstin,
+        merged.company_name, merged.company_address, merged.company_phone, merged.company_email, merged.company_gstin,
+        merged.company_pan, merged.company_logo,
+        merged.bank_name, merged.bank_account_no, merged.bank_ifsc, merged.bank_branch, merged.bank_account_holder, merged.bank_upi_id,
+        JSON.stringify(financials.items), financials.subtotal, financials.discount_rate, financials.discount_amount, financials.tax_type, financials.gst_rate,
+        financials.cgst_amount, financials.sgst_amount, financials.igst_amount, financials.total_tax, financials.round_off, financials.grand_total, financials.grand_total_in_words,
+        merged.currency_symbol, merged.notes, merged.terms, normalizedTenure.tenure_type, JSON.stringify(normalizedTenure.tenure_details),
+        Number(id)
+      ];
+
+      await txQuery(updateSql, params);
+      return conflictInfo;
+    });
+
+    const refreshed = await this.getById(id);
+    if (refreshed && reassignedConflict) {
+      refreshed._reassignedConflict = reassignedConflict;
+    }
+    return refreshed;
   }
 
   /**

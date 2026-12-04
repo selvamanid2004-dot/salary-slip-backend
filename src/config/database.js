@@ -105,6 +105,37 @@ async function query(sql, params = []) {
 }
 
 /**
+ * Executes a callback within an atomic MySQL transaction when connected,
+ * or transparently executes against the in-memory store in fallback mode.
+ */
+async function withTransaction(callback) {
+  if (isConnectedToMySQL && pool) {
+    const connection = await pool.getConnection();
+    const txQuery = async (sql, params = []) => {
+      const [results] = await connection.query(sql, params);
+      return results;
+    };
+    try {
+      await connection.beginTransaction();
+      const result = await callback(txQuery);
+      await connection.commit();
+      return result;
+    } catch (err) {
+      try {
+        await connection.rollback();
+      } catch (rbErr) {
+        logger.warn(`[MySQL] Transaction rollback error: ${rbErr.message}`);
+      }
+      throw err;
+    } finally {
+      connection.release();
+    }
+  }
+
+  return callback(query);
+}
+
+/**
  * Resilient In-Memory Query Engine
  * Allows full functionality even before MySQL is installed or started.
  */
@@ -279,6 +310,7 @@ function getDbStatus() {
 module.exports = {
   initDatabasePool,
   query,
+  withTransaction,
   getDbStatus,
   inMemoryStore
 };

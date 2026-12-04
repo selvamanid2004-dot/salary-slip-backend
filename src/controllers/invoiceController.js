@@ -102,8 +102,14 @@ class InvoiceController {
       if (!updated) {
         return res.status(404).json({ success: false, message: 'Document not found' });
       }
-      logger.info(`[InvoiceController] Updated ${updated.doc_type} ${updated.doc_number}`);
-      res.json({ success: true, message: 'Updated successfully.', data: updated });
+      const reassigned = updated._reassignedConflict;
+      delete updated._reassignedConflict;
+      const label = updated.doc_type === 'quotation' ? 'Quotation' : 'Invoice';
+      const msg = reassigned
+        ? `Updated successfully. Existing ${label.toLowerCase()} (${reassigned.from}) was preserved and reassigned to ${reassigned.to}.`
+        : 'Updated successfully.';
+      logger.info(`[InvoiceController] Updated ${updated.doc_type} ${updated.doc_number}${reassigned ? ` (reassigned #${reassigned.id} -> ${reassigned.to})` : ''}`);
+      res.json({ success: true, message: msg, data: updated, reassigned });
     } catch (err) {
       logger.error(`[InvoiceController] Update error: ${err.message}`);
       next(err);
