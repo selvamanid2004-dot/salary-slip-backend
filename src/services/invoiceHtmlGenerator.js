@@ -612,25 +612,25 @@ function generateInvoiceHtml(invoice, company) {
     }
     .sign-box {
       text-align: right;
-      min-width: ${hasStampOrSig ? '230px' : '220px'};
+      min-width: ${hasStampOrSig ? '265px' : '220px'};
     }
     .sign-media-row {
       display: flex;
       align-items: center;
       justify-content: flex-end;
-      gap: 12px;
+      gap: 14px;
       margin-bottom: 6px;
     }
     .sign-stamp-img {
-      width: ${isTight ? '46px' : isCompact ? '54px' : '64px'};
-      height: ${isTight ? '46px' : isCompact ? '54px' : '64px'};
+      width: ${isTight ? '76px' : isCompact ? '88px' : '104px'};
+      height: ${isTight ? '76px' : isCompact ? '88px' : '104px'};
       object-fit: contain;
       display: block;
       flex-shrink: 0;
     }
     .sign-sig-img {
-      max-height: ${isTight ? '28px' : isCompact ? '34px' : '40px'};
-      max-width: ${isTight ? '110px' : isCompact ? '125px' : '140px'};
+      max-height: ${isTight ? '32px' : isCompact ? '38px' : '42px'};
+      max-width: ${isTight ? '120px' : isCompact ? '132px' : '145px'};
       width: auto;
       height: auto;
       object-fit: contain;
@@ -638,7 +638,7 @@ function generateInvoiceHtml(invoice, company) {
       flex-shrink: 0;
     }
     .sign-line {
-      width: ${hasStampOrSig ? '220px' : '180px'};
+      width: ${hasStampOrSig ? '255px' : '180px'};
       border-top: 1.5px solid #1e293b;
       margin-left: auto;
       margin-bottom: 6px;
