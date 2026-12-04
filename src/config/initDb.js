@@ -40,6 +40,8 @@ const seedCompany = {
   authorized_signatory_name: 'Vikram Malhotra',
   authorized_signatory_title: 'Head of People & Payroll',
   logo_url: '',
+  stamp_url: '',
+  signature_url: '',
   bank_name: 'HDFC Bank Ltd.',
   bank_account_no: '50200084920194',
   bank_ifsc_code: 'HDFC0001234',
@@ -409,6 +411,64 @@ let invoiceTenureColsChecked = false;
 let invoiceRoundOffColChecked = false;
 let vendorRecordTableChecked = false;
 let companyAddressColsChecked = false;
+let companyBrandingColsChecked = false;
+let invoiceBrandingColsChecked = false;
+
+/**
+ * Ensures stamp_url and signature_url columns exist on company_profile table.
+ */
+async function ensureCompanyBrandingColumns() {
+  if (companyBrandingColsChecked) return;
+  const dbStatus = require('./database').getDbStatus();
+  if (!dbStatus.isMySQL) return;
+
+  try {
+    const cols = await query('SHOW COLUMNS FROM `company_profile`');
+    const colNames = new Set((cols || []).map(c => c.Field));
+    const alterParts = [];
+    if (!colNames.has('stamp_url')) {
+      alterParts.push('ADD COLUMN `stamp_url` LONGTEXT DEFAULT NULL');
+    }
+    if (!colNames.has('signature_url')) {
+      alterParts.push('ADD COLUMN `signature_url` LONGTEXT DEFAULT NULL');
+    }
+    if (alterParts.length > 0) {
+      await query(`ALTER TABLE \`company_profile\` ${alterParts.join(', ')}`);
+      logger.info(`[MySQL] Added stamp & signature columns to company_profile (${alterParts.length} column(s)).`);
+    }
+    companyBrandingColsChecked = true;
+  } catch (err) {
+    logger.warn(`[MySQL] ensureCompanyBrandingColumns check failed: ${err.message}`);
+  }
+}
+
+/**
+ * Ensures company_stamp and company_signature columns exist on invoices table.
+ */
+async function ensureInvoiceBrandingColumns() {
+  if (invoiceBrandingColsChecked) return;
+  const dbStatus = require('./database').getDbStatus();
+  if (!dbStatus.isMySQL) return;
+
+  try {
+    const cols = await query('SHOW COLUMNS FROM `invoices`');
+    const colNames = new Set((cols || []).map(c => c.Field));
+    const alterParts = [];
+    if (!colNames.has('company_stamp')) {
+      alterParts.push('ADD COLUMN `company_stamp` LONGTEXT DEFAULT NULL');
+    }
+    if (!colNames.has('company_signature')) {
+      alterParts.push('ADD COLUMN `company_signature` LONGTEXT DEFAULT NULL');
+    }
+    if (alterParts.length > 0) {
+      await query(`ALTER TABLE \`invoices\` ${alterParts.join(', ')}`);
+      logger.info(`[MySQL] Added stamp & signature columns to invoices (${alterParts.length} column(s)).`);
+    }
+    invoiceBrandingColsChecked = true;
+  } catch (err) {
+    logger.warn(`[MySQL] ensureInvoiceBrandingColumns check failed: ${err.message}`);
+  }
+}
 
 /**
  * Ensures registered_address and corporate_address columns exist on company_profile table.
@@ -732,6 +792,22 @@ async function _runInitializeDatabase() {
         }
       } else {
         companyAddressColsChecked = true;
+      }
+      if (!(await isMetaSet('company_branding_cols_v1'))) {
+        await ensureCompanyBrandingColumns();
+        if (companyBrandingColsChecked) {
+          await setMeta('company_branding_cols_v1', 'true');
+        }
+      } else {
+        companyBrandingColsChecked = true;
+      }
+      if (!(await isMetaSet('invoice_branding_cols_v1'))) {
+        await ensureInvoiceBrandingColumns();
+        if (invoiceBrandingColsChecked) {
+          await setMeta('invoice_branding_cols_v1', 'true');
+        }
+      } else {
+        invoiceBrandingColsChecked = true;
       }
       logger.info('[MySQL] Schema already initialized. Instant startup completed.');
       return;

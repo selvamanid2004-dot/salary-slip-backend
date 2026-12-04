@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS `company_profile` (
   `authorized_signatory_name` VARCHAR(150) DEFAULT 'HR Manager',
   `authorized_signatory_title` VARCHAR(150) DEFAULT 'Authorized Signatory',
   `logo_url` LONGTEXT DEFAULT NULL,
+  `stamp_url` LONGTEXT DEFAULT NULL,
+  `signature_url` LONGTEXT DEFAULT NULL,
   `bank_name` VARCHAR(100) DEFAULT '',
   `bank_account_no` VARCHAR(50) DEFAULT '',
   `bank_ifsc_code` VARCHAR(50) DEFAULT '',
@@ -161,6 +163,8 @@ CREATE TABLE IF NOT EXISTS `invoices` (
   `company_gstin` VARCHAR(50) DEFAULT '',
   `company_pan` VARCHAR(50) DEFAULT '',
   `company_logo` LONGTEXT DEFAULT NULL,
+  `company_stamp` LONGTEXT DEFAULT NULL,
+  `company_signature` LONGTEXT DEFAULT NULL,
   
   -- Company Bank Details Snapshot
   `bank_name` VARCHAR(100) DEFAULT '',

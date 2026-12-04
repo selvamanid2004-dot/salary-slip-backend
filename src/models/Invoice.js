@@ -317,6 +317,8 @@ class InvoiceModel {
     const compGstin = data.company_gstin || company?.gst_number || '';
     const compPan = '';
     const compLogo = data.company_logo || company?.logo_url || '';
+    const compStamp = data.company_stamp !== undefined ? data.company_stamp : (company?.stamp_url || '');
+    const compSignature = data.company_signature !== undefined ? data.company_signature : (company?.signature_url || '');
 
     // Bank Details Snapshot
     const bankName = data.bank_name || company?.bank_name || '';
@@ -349,6 +351,8 @@ class InvoiceModel {
       company_gstin: compGstin,
       company_pan: compPan,
       company_logo: compLogo,
+      company_stamp: compStamp,
+      company_signature: compSignature,
       bank_name: bankName,
       bank_account_no: bankAccount,
       bank_ifsc: bankIfsc,
@@ -424,13 +428,13 @@ class InvoiceModel {
       INSERT INTO \`invoices\` (
         doc_type, doc_number, bill_type, issue_date, due_date, status,
         client_name, client_company, client_email, client_phone, client_address, client_city, client_state, client_pincode, client_gstin,
-        company_name, company_address, company_phone, company_email, company_gstin, company_pan, company_logo,
+        company_name, company_address, company_phone, company_email, company_gstin, company_pan, company_logo, company_stamp, company_signature,
         bank_name, bank_account_no, bank_ifsc, bank_branch, bank_account_holder, bank_upi_id,
         items, subtotal, discount_rate, discount_amount, tax_type, gst_rate,
         cgst_amount, sgst_amount, igst_amount, total_tax, round_off, grand_total, grand_total_in_words,
         currency_symbol, notes, terms, tenure_type, tenure_details, converted_from_id,
         payment_id, order_id, payment_method
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
 
     // Retry doc_number collision up to 3 times if concurrent invoices generate the same sequence
@@ -440,7 +444,7 @@ class InvoiceModel {
         newRecord.client_name, newRecord.client_company, newRecord.client_email, newRecord.client_phone, newRecord.client_address,
         newRecord.client_city, newRecord.client_state, newRecord.client_pincode, newRecord.client_gstin,
         newRecord.company_name, newRecord.company_address, newRecord.company_phone, newRecord.company_email, newRecord.company_gstin,
-        newRecord.company_pan, newRecord.company_logo,
+        newRecord.company_pan, newRecord.company_logo, newRecord.company_stamp, newRecord.company_signature,
         newRecord.bank_name, newRecord.bank_account_no, newRecord.bank_ifsc, newRecord.bank_branch, newRecord.bank_account_holder, newRecord.bank_upi_id,
         JSON.stringify(newRecord.items), newRecord.subtotal, newRecord.discount_rate, newRecord.discount_amount, newRecord.tax_type, newRecord.gst_rate,
         newRecord.cgst_amount, newRecord.sgst_amount, newRecord.igst_amount, newRecord.total_tax, newRecord.round_off, newRecord.grand_total, newRecord.grand_total_in_words,
@@ -477,11 +481,18 @@ class InvoiceModel {
     const existing = await this.getById(id);
     if (!existing) return null;
 
+    const company = await CompanyModel.get();
     const merged = { ...existing, ...data };
     const targetDocType = merged.doc_type === 'quotation' ? 'quotation' : 'invoice';
     const targetDocNumber = String(merged.doc_number || existing.doc_number || '').trim() || existing.doc_number;
     merged.doc_type = targetDocType;
     merged.doc_number = targetDocNumber;
+    merged.company_stamp = data.company_stamp !== undefined
+      ? data.company_stamp
+      : (company?.stamp_url !== undefined ? company.stamp_url : (existing.company_stamp || ''));
+    merged.company_signature = data.company_signature !== undefined
+      ? data.company_signature
+      : (company?.signature_url !== undefined ? company.signature_url : (existing.company_signature || ''));
 
     const financials = calculateInvoiceFinancials(merged);
     const normalizedTenure = normalizeTenureData(merged.tenure_type, merged.tenure_details);
@@ -580,7 +591,7 @@ class InvoiceModel {
         UPDATE \`invoices\` SET
           doc_type = ?, doc_number = ?, bill_type = ?, issue_date = ?, due_date = ?, status = ?,
           client_name = ?, client_company = ?, client_email = ?, client_phone = ?, client_address = ?, client_city = ?, client_state = ?, client_pincode = ?, client_gstin = ?,
-          company_name = ?, company_address = ?, company_phone = ?, company_email = ?, company_gstin = ?, company_pan = ?, company_logo = ?,
+          company_name = ?, company_address = ?, company_phone = ?, company_email = ?, company_gstin = ?, company_pan = ?, company_logo = ?, company_stamp = ?, company_signature = ?,
           bank_name = ?, bank_account_no = ?, bank_ifsc = ?, bank_branch = ?, bank_account_holder = ?, bank_upi_id = ?,
           items = ?, subtotal = ?, discount_rate = ?, discount_amount = ?, tax_type = ?, gst_rate = ?,
           cgst_amount = ?, sgst_amount = ?, igst_amount = ?, total_tax = ?, round_off = ?, grand_total = ?, grand_total_in_words = ?,
@@ -593,7 +604,7 @@ class InvoiceModel {
         merged.client_name, merged.client_company, merged.client_email, merged.client_phone, merged.client_address,
         merged.client_city, merged.client_state, merged.client_pincode, merged.client_gstin,
         merged.company_name, merged.company_address, merged.company_phone, merged.company_email, merged.company_gstin,
-        merged.company_pan, merged.company_logo,
+        merged.company_pan, merged.company_logo, merged.company_stamp, merged.company_signature,
         merged.bank_name, merged.bank_account_no, merged.bank_ifsc, merged.bank_branch, merged.bank_account_holder, merged.bank_upi_id,
         JSON.stringify(financials.items), financials.subtotal, financials.discount_rate, financials.discount_amount, financials.tax_type, financials.gst_rate,
         financials.cgst_amount, financials.sgst_amount, financials.igst_amount, financials.total_tax, financials.round_off, financials.grand_total, financials.grand_total_in_words,

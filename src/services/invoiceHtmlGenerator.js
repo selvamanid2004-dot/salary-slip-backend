@@ -163,6 +163,13 @@ function generateInvoiceHtml(invoice, company) {
   const compEmail = invoice.company_email || company?.email || '';
   const compGstin = invoice.company_gstin || company?.gst_number || '';
   const compLogo = invoice.company_logo || company?.logo_url || '';
+  const compStamp = (company && company.stamp_url !== undefined)
+    ? company.stamp_url
+    : (invoice.company_stamp || '');
+  const compSignature = (company && company.signature_url !== undefined)
+    ? company.signature_url
+    : (invoice.company_signature || '');
+  const hasStampOrSig = Boolean(compStamp || compSignature);
 
   // Bank Details
   const bankName = invoice.bank_name || company?.bank_name || '';
@@ -597,21 +604,44 @@ function generateInvoiceHtml(invoice, company) {
 
     /* Footer: Authorized Signatory */
     .footer-section {
-      margin-top: ${isTight ? '10px' : isCompact ? '14px' : '20px'};
-      padding-top: ${isTight ? '4px' : isCompact ? '6px' : '10px'};
+      margin-top: ${hasStampOrSig ? (isTight ? '6px' : isCompact ? '8px' : '12px') : (isTight ? '10px' : isCompact ? '14px' : '20px')};
+      padding-top: ${hasStampOrSig ? (isTight ? '2px' : isCompact ? '4px' : '6px') : (isTight ? '4px' : isCompact ? '6px' : '10px')};
       display: flex;
       justify-content: flex-end;
       align-items: flex-end;
     }
     .sign-box {
       text-align: right;
-      min-width: 220px;
+      min-width: ${hasStampOrSig ? '230px' : '220px'};
+    }
+    .sign-media-row {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 12px;
+      margin-bottom: 6px;
+    }
+    .sign-stamp-img {
+      width: ${isTight ? '46px' : isCompact ? '54px' : '64px'};
+      height: ${isTight ? '46px' : isCompact ? '54px' : '64px'};
+      object-fit: contain;
+      display: block;
+      flex-shrink: 0;
+    }
+    .sign-sig-img {
+      max-height: ${isTight ? '28px' : isCompact ? '34px' : '40px'};
+      max-width: ${isTight ? '110px' : isCompact ? '125px' : '140px'};
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      display: block;
+      flex-shrink: 0;
     }
     .sign-line {
-      width: 180px;
-      border-top: 1px solid #4b5563;
+      width: ${hasStampOrSig ? '220px' : '180px'};
+      border-top: 1.5px solid #1e293b;
       margin-left: auto;
-      margin-bottom: 8px;
+      margin-bottom: 6px;
     }
     .sign-title {
       font-size: 13.5px;
@@ -815,6 +845,12 @@ function generateInvoiceHtml(invoice, company) {
     <!-- Footer: Authorized Signatory -->
     <div class="footer-section">
       <div class="sign-box">
+        ${hasStampOrSig ? `
+        <div class="sign-media-row">
+          ${compStamp ? `<img src="${compStamp}" alt="Company Stamp" class="sign-stamp-img" />` : ''}
+          ${compSignature ? `<img src="${compSignature}" alt="Authorized Signature" class="sign-sig-img" />` : ''}
+        </div>
+        ` : ''}
         <div class="sign-line"></div>
         <div class="sign-title">For ${escapeHtml(compName)}</div>
         <div class="sign-subtitle">Authorized Signatory</div>

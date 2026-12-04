@@ -24,7 +24,10 @@ class CompanyModel {
         registered_address: regAddr,
         corporate_address: corpAddr,
         address: regAddr,
-        mobile_number: company.mobile_number || company.phone || ''
+        mobile_number: company.mobile_number || company.phone || '',
+        logo_url: company.logo_url || '',
+        stamp_url: company.stamp_url || '',
+        signature_url: company.signature_url || ''
       };
     }
 
@@ -46,10 +49,10 @@ class CompanyModel {
         INSERT INTO \`company_profile\` (
           company_name, tagline, address_line1, address_line2, city, state, postal_code,
           country, email, phone, website, pan_number, gst_number, currency_symbol, currency_code,
-          authorized_signatory_name, authorized_signatory_title, logo_url,
+          authorized_signatory_name, authorized_signatory_title, logo_url, stamp_url, signature_url,
           bank_name, bank_account_no, bank_ifsc_code, bank_branch, bank_account_holder, bank_upi_id,
           registered_address, corporate_address
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `;
       await query(insertSql, [
         data.company_name, data.tagline || '', line1Safe, data.address_line2 || '',
@@ -59,6 +62,8 @@ class CompanyModel {
         data.authorized_signatory_name || 'HR Manager',
         data.authorized_signatory_title || 'Authorized Signatory',
         data.logo_url || '',
+        data.stamp_url || '',
+        data.signature_url || '',
         data.bank_name || '', data.bank_account_no || '', data.bank_ifsc_code || '',
         data.bank_branch || '', data.bank_account_holder || '', data.bank_upi_id || '',
         regAddress, corpAddress
@@ -72,7 +77,7 @@ class CompanyModel {
         city = ?, state = ?, postal_code = ?, country = ?, email = ?,
         phone = ?, website = ?, pan_number = ?, gst_number = ?,
         currency_symbol = ?, currency_code = ?, authorized_signatory_name = ?,
-        authorized_signatory_title = ?, logo_url = ?,
+        authorized_signatory_title = ?, logo_url = ?, stamp_url = ?, signature_url = ?,
         bank_name = ?, bank_account_no = ?, bank_ifsc_code = ?, bank_branch = ?,
         bank_account_holder = ?, bank_upi_id = ?,
         registered_address = ?, corporate_address = ?
@@ -98,6 +103,8 @@ class CompanyModel {
       data.authorized_signatory_name !== undefined ? data.authorized_signatory_name : existing.authorized_signatory_name,
       data.authorized_signatory_title !== undefined ? data.authorized_signatory_title : existing.authorized_signatory_title,
       data.logo_url !== undefined ? data.logo_url : existing.logo_url,
+      data.stamp_url !== undefined ? data.stamp_url : (existing.stamp_url || ''),
+      data.signature_url !== undefined ? data.signature_url : (existing.signature_url || ''),
       data.bank_name !== undefined ? data.bank_name : (existing.bank_name || ''),
       data.bank_account_no !== undefined ? data.bank_account_no : (existing.bank_account_no || ''),
       data.bank_ifsc_code !== undefined ? data.bank_ifsc_code : (existing.bank_ifsc_code || ''),
