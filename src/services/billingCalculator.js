@@ -244,7 +244,10 @@ function calculateInvoiceFinancials(data) {
     }
   }
 
-  const grandTotal = Math.round((taxableAmount + totalTax) * 100) / 100;
+  const parsedRoundOff = parseFloat(data.round_off);
+  const roundOff = !Number.isNaN(parsedRoundOff) ? Math.round(parsedRoundOff * 100) / 100 : 0;
+
+  const grandTotal = Math.round(Math.max(0, taxableAmount + totalTax + roundOff) * 100) / 100;
   const currencyCode = data.currency_code || 'INR';
   const grandTotalInWords = numberToWords(grandTotal, currencyCode === 'INR' ? 'Rupees' : 'Dollars');
 
@@ -263,6 +266,7 @@ function calculateInvoiceFinancials(data) {
     sgst_amount: sgstAmount,
     igst_amount: igstAmount,
     total_tax: totalTax,
+    round_off: roundOff,
     grand_total: grandTotal,
     grand_total_in_words: grandTotalInWords
   };

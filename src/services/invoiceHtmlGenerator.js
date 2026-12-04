@@ -189,6 +189,13 @@ function generateInvoiceHtml(invoice, company) {
       ? Math.round((sgstAmt / taxableVal) * 10000) / 100
       : Math.round(((Number(invoice.gst_rate ?? 0)) / 2) * 100) / 100);
 
+  const roundOffVal = Math.round((parseFloat(invoice.round_off) || 0) * 100) / 100;
+  const roundOffFormatted = roundOffVal > 0
+    ? `+${formatCurrency(roundOffVal, currencySymbol)}`
+    : roundOffVal < 0
+      ? `-${formatCurrency(Math.abs(roundOffVal), currencySymbol)}`
+      : formatCurrency(0, currencySymbol);
+
   // Parse Terms & Conditions lines
   const termsLines = String(invoice.terms || '')
     .split(/\r?\n/)
@@ -761,6 +768,11 @@ function generateInvoiceHtml(invoice, company) {
                 </td>
               </tr>
             `}
+
+            <tr>
+              <td class="totals-label" style="border-top: 1px solid #e5e7eb;">Round Off:</td>
+              <td class="totals-val" style="border-top: 1px solid #e5e7eb; color: ${roundOffVal < 0 ? '#dc2626' : roundOffVal > 0 ? '#047857' : '#0f172a'};">${roundOffFormatted}</td>
+            </tr>
 
             <tr class="grand-total-row">
               <td>Grand Total:</td>

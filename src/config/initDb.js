@@ -406,6 +406,7 @@ let initPromise = null;
 let invoicePaymentColsChecked = false;
 let invoiceDocNumberIdxChecked = false;
 let invoiceTenureColsChecked = false;
+let invoiceRoundOffColChecked = false;
 let vendorRecordTableChecked = false;
 let companyAddressColsChecked = false;
 
@@ -600,6 +601,27 @@ async function ensureInvoiceTenureColumns() {
   }
 }
 
+/**
+ * Ensures round_off column exists on the invoices table.
+ */
+async function ensureInvoiceRoundOffColumn() {
+  if (invoiceRoundOffColChecked) return;
+  const dbStatus = require('./database').getDbStatus();
+  if (!dbStatus.isMySQL) return;
+
+  try {
+    const cols = await query('SHOW COLUMNS FROM `invoices`');
+    const colNames = new Set((cols || []).map(c => c.Field));
+    if (!colNames.has('round_off')) {
+      await query('ALTER TABLE `invoices` ADD COLUMN `round_off` DECIMAL(10, 2) NOT NULL DEFAULT 0.00 AFTER `total_tax`');
+      logger.info('[MySQL] Added round_off column to invoices table.');
+    }
+    invoiceRoundOffColChecked = true;
+  } catch (err) {
+    logger.warn(`[MySQL] ensureInvoiceRoundOffColumn check failed: ${err.message}`);
+  }
+}
+
 async function waitForDatabaseReady() {
   if (initPromise) {
     return initPromise;
@@ -686,6 +708,14 @@ async function _runInitializeDatabase() {
         }
       } else {
         invoiceTenureColsChecked = true;
+      }
+      if (!(await isMetaSet('invoice_round_off_col_v1'))) {
+        await ensureInvoiceRoundOffColumn();
+        if (invoiceRoundOffColChecked) {
+          await setMeta('invoice_round_off_col_v1', 'true');
+        }
+      } else {
+        invoiceRoundOffColChecked = true;
       }
       if (!(await isMetaSet('vendor_record_table_v1'))) {
         await ensureVendorTables();
