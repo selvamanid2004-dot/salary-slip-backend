@@ -763,13 +763,7 @@ function generateInvoiceHtml(invoice, company) {
                 <td class="totals-label" style="color: #1e3a8a; font-weight: 700; border-top: 1px solid #e5e7eb;">Total GST:</td>
                 <td class="totals-val" style="color: #1e3a8a; border-top: 1px solid #e5e7eb;">${formatCurrency(invoice.total_tax || 0, currencySymbol)}</td>
               </tr>
-            ` : `
-              <tr>
-                <td class="totals-label" colspan="2" style="font-size: 11.5px; color: #047857; background: #ecfdf5; text-align: center; font-weight: 700;">
-                  ✓ Tax Exempt (Zero Tax Applied)
-                </td>
-              </tr>
-            `}
+            ` : ''}
 
             <tr>
               <td class="totals-label" style="border-top: 1px solid #e5e7eb;">Round Off:</td>
