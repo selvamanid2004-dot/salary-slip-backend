@@ -80,7 +80,50 @@ function normalizeRetrievedDocument(doc) {
   return doc;
 }
 
+function parseDocNumberParts(docNumber) {
+  const clean = String(docNumber || '').trim();
+  const apMatch = clean.match(/^AP\/(\d{4})-(\d{4})\/(\d+)$/i);
+  if (apMatch) {
+    return {
+      isStandard: true,
+      fyStart: parseInt(apMatch[1], 10) || 0,
+      fyEnd: parseInt(apMatch[2], 10) || 0,
+      seq: parseInt(apMatch[3], 10) || 0,
+      raw: clean
+    };
+  }
+  return { isStandard: false, raw: clean };
+}
+
+function compareDocumentsByNumberAsc(a, b) {
+  const pa = parseDocNumberParts(a?.doc_number);
+  const pb = parseDocNumberParts(b?.doc_number);
+
+  if (pa.isStandard && pb.isStandard) {
+    if (pa.fyStart !== pb.fyStart) return pa.fyStart - pb.fyStart;
+    if (pa.fyEnd !== pb.fyEnd) return pa.fyEnd - pb.fyEnd;
+    if (pa.seq !== pb.seq) return pa.seq - pb.seq;
+  } else {
+    const cmp = pa.raw.localeCompare(pb.raw, undefined, { numeric: true, sensitivity: 'base' });
+    if (cmp !== 0) return cmp;
+  }
+
+  const typeOrder = (t) => (t === 'quotation' ? 1 : 0);
+  const ta = typeOrder(a?.doc_type);
+  const tb = typeOrder(b?.doc_type);
+  if (ta !== tb) return ta - tb;
+
+  const da = a?.issue_date ? new Date(a.issue_date).getTime() : 0;
+  const db = b?.issue_date ? new Date(b.issue_date).getTime() : 0;
+  if (da !== db && !Number.isNaN(da) && !Number.isNaN(db)) return da - db;
+
+  return (Number(a?.id) || 0) - (Number(b?.id) || 0);
+}
+
 class InvoiceModel {
+  static compareDocumentsByNumberAsc(a, b) {
+    return compareDocumentsByNumberAsc(a, b);
+  }
   /**
    * Computes the lowest available sequential document number starting from 001
    * for a given doc_type and Indian Financial Year (April to March).
@@ -200,8 +243,8 @@ class InvoiceModel {
         );
       }
 
-      // Sort newest first
-      return list.sort((a, b) => new Date(b.created_at || b.issue_date) - new Date(a.created_at || a.issue_date));
+      // Sort strictly by ascending document number (001, 002, 003...)
+      return list.sort(compareDocumentsByNumberAsc);
     }
 
     let sql = 'SELECT * FROM `invoices` WHERE 1=1';
@@ -225,10 +268,10 @@ class InvoiceModel {
       params.push(s, s, s);
     }
 
-    sql += ' ORDER BY id DESC';
+    sql += ' ORDER BY doc_number ASC, id ASC';
     const rows = await query(sql, params);
 
-    return rows.map(r => normalizeRetrievedDocument(r));
+    return rows.map(r => normalizeRetrievedDocument(r)).sort(compareDocumentsByNumberAsc);
   }
 
   /**
