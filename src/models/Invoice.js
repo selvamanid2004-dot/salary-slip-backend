@@ -384,6 +384,7 @@ class InvoiceModel {
       converted_from_id: data.converted_from_id || null,
       payment_id: data.payment_id ? String(data.payment_id).trim() : null,
       order_id: data.order_id ? String(data.order_id).trim() : null,
+      payment_link_id: data.payment_link_id ? String(data.payment_link_id).trim() : null,
       payment_method: data.payment_method ? String(data.payment_method).trim() : null,
       created_at: new Date().toISOString()
     };
@@ -391,8 +392,12 @@ class InvoiceModel {
     const isMock = !getDbStatus().isMySQL;
     if (isMock) {
       if (!inMemoryStore.invoices) inMemoryStore.invoices = [];
-      if (newRecord.payment_id) {
-        const existingMock = inMemoryStore.invoices.find(i => i.payment_id === newRecord.payment_id);
+      if (newRecord.payment_id || newRecord.payment_link_id || newRecord.order_id) {
+        const existingMock = inMemoryStore.invoices.find(
+          i => (newRecord.payment_id && i.payment_id === newRecord.payment_id) ||
+               (newRecord.payment_link_id && i.payment_link_id === newRecord.payment_link_id) ||
+               (newRecord.order_id && i.order_id === newRecord.order_id)
+        );
         if (existingMock) return existingMock;
       }
       if (hasExplicitNumber) {
@@ -438,8 +443,8 @@ class InvoiceModel {
         items, subtotal, discount_rate, discount_amount, tax_type, gst_rate,
         cgst_amount, sgst_amount, igst_amount, total_tax, additional_charges, additional_charges_details, round_off, grand_total, grand_total_in_words,
         currency_symbol, notes, terms, tenure_type, tenure_details, converted_from_id,
-        payment_id, order_id, payment_method
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        payment_id, order_id, payment_link_id, payment_method
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
 
     // Retry doc_number collision up to 3 times if concurrent invoices generate the same sequence
@@ -454,7 +459,7 @@ class InvoiceModel {
         JSON.stringify(newRecord.items), newRecord.subtotal, newRecord.discount_rate, newRecord.discount_amount, newRecord.tax_type, newRecord.gst_rate,
         newRecord.cgst_amount, newRecord.sgst_amount, newRecord.igst_amount, newRecord.total_tax, newRecord.additional_charges, JSON.stringify(newRecord.additional_charges_details), newRecord.round_off, newRecord.grand_total, newRecord.grand_total_in_words,
         newRecord.currency_symbol, newRecord.notes, newRecord.terms, newRecord.tenure_type, JSON.stringify(newRecord.tenure_details), newRecord.converted_from_id,
-        newRecord.payment_id, newRecord.order_id, newRecord.payment_method
+        newRecord.payment_id, newRecord.order_id, newRecord.payment_link_id, newRecord.payment_method
       ];
 
       try {
@@ -464,6 +469,10 @@ class InvoiceModel {
         if (err.code === 'ER_DUP_ENTRY') {
           if (newRecord.payment_id && err.message && err.message.includes('uniq_payment_id')) {
             const existing = await this.findByPaymentId(newRecord.payment_id);
+            if (existing) return existing;
+          }
+          if (newRecord.payment_link_id && err.message && err.message.includes('uniq_payment_link_id')) {
+            const existing = await this.findByPaymentLinkId(newRecord.payment_link_id);
             if (existing) return existing;
           }
           if (!data.doc_number && attempt < 3) {
@@ -686,12 +695,34 @@ class InvoiceModel {
   }
 
   /**
-   * Finds an invoice by payment_id or order_id to guarantee zero duplicate auto-invoices
+   * Finds an invoice by Razorpay payment_link_id
    */
-  static async findByPaymentOrOrder(paymentId, orderId) {
+  static async findByPaymentLinkId(paymentLinkId) {
+    if (!paymentLinkId) return null;
+    const cleanId = String(paymentLinkId).trim();
+    if (!cleanId) return null;
+    const isMock = !getDbStatus().isMySQL;
+    if (isMock) {
+      return normalizeRetrievedDocument((inMemoryStore.invoices || []).find(i => i.payment_link_id === cleanId) || null);
+    }
+    const rows = await query('SELECT * FROM `invoices` WHERE `payment_link_id` = ? LIMIT 1', [cleanId]);
+    if (rows && rows.length > 0) {
+      return normalizeRetrievedDocument(rows[0]);
+    }
+    return null;
+  }
+
+  /**
+   * Finds an invoice by payment_id, order_id, or payment_link_id to guarantee zero duplicate auto-invoices
+   */
+  static async findByPaymentOrOrder(paymentId, orderId, paymentLinkId) {
     if (paymentId) {
       const byPay = await this.findByPaymentId(paymentId);
       if (byPay) return byPay;
+    }
+    if (paymentLinkId) {
+      const byLink = await this.findByPaymentLinkId(paymentLinkId);
+      if (byLink) return byLink;
     }
     if (orderId) {
       const byOrd = await this.findByOrderId(orderId);
@@ -717,26 +748,35 @@ class InvoiceModel {
   }
 
   /**
-   * Converts an existing quotation into a new official invoice
+   * Converts an existing quotation into a new official invoice.
+   * Assigns the next sequential invoice number, clears quotation-only note text,
+   * sets doc_type='invoice', and marks the source quotation as accepted.
    */
   static async convertToInvoice(quotationId) {
     const quote = await this.getById(quotationId);
     if (!quote) throw new Error('Quotation not found');
 
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
     const nextInvoiceNumber = await this.getNextNumber('invoice', todayStr);
 
-    // Create the invoice copying all services and client details
+    const cleanedNotes = String(quote.notes || '')
+      .replace(/Quotation valid for[^.\n]*\.?/gi, '')
+      .trim();
+
+    // Create the invoice copying all services, products, charges, and client details
     const invoiceData = {
       ...quote,
       id: undefined,
       doc_type: 'invoice',
       doc_number: nextInvoiceNumber,
       issue_date: todayStr,
+      due_date: null,
       status: 'unpaid',
+      notes: cleanedNotes,
       converted_from_id: quote.id,
       payment_id: null,
       order_id: null,
+      payment_link_id: null,
       payment_method: null
     };
 

@@ -579,6 +579,9 @@ async function ensureInvoicePaymentColumns() {
     if (!colNames.has('order_id')) {
       alterParts.push('ADD COLUMN `order_id` VARCHAR(100) DEFAULT NULL');
     }
+    if (!colNames.has('payment_link_id')) {
+      alterParts.push('ADD COLUMN `payment_link_id` VARCHAR(100) DEFAULT NULL');
+    }
     if (!colNames.has('payment_method')) {
       alterParts.push('ADD COLUMN `payment_method` VARCHAR(100) DEFAULT NULL');
     }
@@ -607,6 +610,16 @@ async function ensureInvoicePaymentColumns() {
         await query('ALTER TABLE `invoices` ADD INDEX `idx_order_id` (`order_id`)');
       } catch (idxErr) {
         logger.debug(`[MySQL] Note adding idx_order_id index: ${idxErr.message}`);
+      }
+    }
+
+    if (!indexNames.has('uniq_payment_link_id')) {
+      try {
+        await query('UPDATE `invoices` SET `payment_link_id` = NULL WHERE `payment_link_id` = ""');
+        await query('ALTER TABLE `invoices` ADD UNIQUE KEY `uniq_payment_link_id` (`payment_link_id`)');
+        logger.info('[MySQL] Added unique index uniq_payment_link_id on invoices table.');
+      } catch (idxErr) {
+        logger.warn(`[MySQL] Note adding uniq_payment_link_id index: ${idxErr.message}`);
       }
     }
 
@@ -857,6 +870,13 @@ async function _runInitializeDatabase() {
         }
       } else {
         invoiceBrandingColsChecked = true;
+      }
+      if (!(await isMetaSet('invoice_payment_link_col_v1'))) {
+        invoicePaymentColsChecked = false;
+        await ensureInvoicePaymentColumns();
+        if (invoicePaymentColsChecked) {
+          await setMeta('invoice_payment_link_col_v1', 'true');
+        }
       }
       if (!(await isMetaSet('invoice_additional_charges_cols_v1'))) {
         await ensureInvoiceAdditionalChargesColumns();

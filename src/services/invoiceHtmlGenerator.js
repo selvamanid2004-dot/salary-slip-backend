@@ -34,7 +34,7 @@ function formatDate(dateStr) {
 }
 
 function generateInvoiceHtml(invoice, company) {
-  const isQuotation = invoice.doc_type === 'quotation';
+  const isQuotation = String(invoice.doc_type || '').trim().toLowerCase() === 'quotation';
   const isGst = invoice.bill_type === 'gst';
 
   const docTitle = isQuotation
@@ -231,10 +231,13 @@ function generateInvoiceHtml(invoice, company) {
   const isTight = contentWeight >= 16;
   const isCompact = !isTight && contentWeight >= 8;
 
-  // Filter unwanted sentence from notes if present
-  const cleanedNotes = (invoice.notes || '')
+  // Filter unwanted sentence or quotation validity text from notes when converted to invoice
+  let cleanedNotes = (invoice.notes || '')
     .replace(/Thank you for your business\.\s*Net payable within 15 days\./gi, '')
     .trim();
+  if (!isQuotation) {
+    cleanedNotes = cleanedNotes.replace(/Quotation valid for[^.\n]*\.?/gi, '').trim();
+  }
 
   return `<!DOCTYPE html>
 <html lang="en">
