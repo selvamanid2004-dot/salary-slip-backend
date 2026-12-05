@@ -73,6 +73,31 @@ const IT_SERVICES_CATALOG = [
 // Predefined Products Catalog with standard HSN/SAC codes
 const PRODUCTS_CATALOG = [
   {
+    title: 'Premium Wooden Diary Gift Combo',
+    sac_code: '',
+    description: ''
+  },
+  {
+    title: 'Premium Diary Gift Combo – Blue',
+    sac_code: '',
+    description: ''
+  },
+  {
+    title: 'Premium Diary Gift Combo – Brown',
+    sac_code: '',
+    description: ''
+  },
+  {
+    title: 'Premium Diary Gift Combo – Black',
+    sac_code: '',
+    description: ''
+  },
+  {
+    title: 'Premium Wooden Finished Frame Calendar',
+    sac_code: '',
+    description: ''
+  },
+  {
     title: 'Software License (Annual)',
     sac_code: '997331',
     description: 'Annual commercial software subscription and usage license.'
