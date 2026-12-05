@@ -187,6 +187,8 @@ CREATE TABLE IF NOT EXISTS `invoices` (
   `sgst_amount` DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
   `igst_amount` DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
   `total_tax` DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+  `additional_charges` DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+  `additional_charges_details` LONGTEXT DEFAULT NULL,
   `round_off` DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
   `grand_total` DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
   `grand_total_in_words` TEXT DEFAULT NULL,

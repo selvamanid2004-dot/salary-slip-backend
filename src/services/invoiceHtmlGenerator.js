@@ -6,6 +6,7 @@
  */
 
 const { formatCurrency } = require('../utils/currencyFormatter');
+const { normalizeAdditionalCharges } = require('./billingCalculator');
 
 function escapeHtml(str) {
   if (str === null || str === undefined) return '';
@@ -195,6 +196,9 @@ function generateInvoiceHtml(invoice, company) {
     : (taxableVal > 0 && Math.abs(cgstAmt - sgstAmt) > 0.01
       ? Math.round((sgstAmt / taxableVal) * 10000) / 100
       : Math.round(((Number(invoice.gst_rate ?? 0)) / 2) * 100) / 100);
+
+  const { additional_charges_details: additionalChargesList } =
+    normalizeAdditionalCharges(invoice.additional_charges_details, invoice.additional_charges);
 
   const roundOffVal = Math.round((parseFloat(invoice.round_off) || 0) * 100) / 100;
   const roundOffFormatted = roundOffVal > 0
@@ -817,6 +821,12 @@ function generateInvoiceHtml(invoice, company) {
                 <td class="totals-val" style="color: #1e3a8a; border-top: 1px solid #e5e7eb;">${formatCurrency(invoice.total_tax || 0, currencySymbol)}</td>
               </tr>
             ` : ''}
+
+            ${additionalChargesList.map(ch => `
+            <tr>
+              <td class="totals-label" style="border-top: 1px solid #e5e7eb;">${escapeHtml(ch.label || 'Additional Charges')}:</td>
+              <td class="totals-val" style="border-top: 1px solid #e5e7eb;">+${formatCurrency(ch.amount, currencySymbol)}</td>
+            </tr>`).join('')}
 
             <tr>
               <td class="totals-label" style="border-top: 1px solid #e5e7eb;">Round Off:</td>

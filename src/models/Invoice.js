@@ -6,7 +6,7 @@
 
 const { query, withTransaction, inMemoryStore, getDbStatus } = require('../config/database');
 const CompanyModel = require('./Company');
-const { calculateInvoiceFinancials } = require('../services/billingCalculator');
+const { calculateInvoiceFinancials, normalizeAdditionalCharges } = require('../services/billingCalculator');
 
 function getIndianFinancialYear(dateInput = new Date()) {
   const d = dateInput ? new Date(dateInput) : new Date();
@@ -62,6 +62,9 @@ function normalizeRetrievedDocument(doc) {
   const { tenure_type, tenure_details } = normalizeTenureData(doc.tenure_type, doc.tenure_details);
   doc.tenure_type = tenure_type;
   doc.tenure_details = tenure_details;
+  const normalizedExtra = normalizeAdditionalCharges(doc.additional_charges_details, doc.additional_charges);
+  doc.additional_charges = normalizedExtra.additional_charges;
+  doc.additional_charges_details = normalizedExtra.additional_charges_details;
   if (doc.bill_type === 'gst' && doc.tax_type !== 'igst') {
     if (doc.cgst_rate === undefined || doc.sgst_rate === undefined) {
       const taxable = Math.max(0, (Number(doc.subtotal) || 0) - (Number(doc.discount_amount) || 0));
@@ -369,6 +372,8 @@ class InvoiceModel {
       sgst_amount: financials.sgst_amount,
       igst_amount: financials.igst_amount,
       total_tax: financials.total_tax,
+      additional_charges: financials.additional_charges,
+      additional_charges_details: financials.additional_charges_details,
       round_off: financials.round_off,
       grand_total: financials.grand_total,
       grand_total_in_words: financials.grand_total_in_words,
@@ -431,10 +436,10 @@ class InvoiceModel {
         company_name, company_address, company_phone, company_email, company_gstin, company_pan, company_logo, company_stamp, company_signature,
         bank_name, bank_account_no, bank_ifsc, bank_branch, bank_account_holder, bank_upi_id,
         items, subtotal, discount_rate, discount_amount, tax_type, gst_rate,
-        cgst_amount, sgst_amount, igst_amount, total_tax, round_off, grand_total, grand_total_in_words,
+        cgst_amount, sgst_amount, igst_amount, total_tax, additional_charges, additional_charges_details, round_off, grand_total, grand_total_in_words,
         currency_symbol, notes, terms, tenure_type, tenure_details, converted_from_id,
         payment_id, order_id, payment_method
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
 
     // Retry doc_number collision up to 3 times if concurrent invoices generate the same sequence
@@ -447,7 +452,7 @@ class InvoiceModel {
         newRecord.company_pan, newRecord.company_logo, newRecord.company_stamp, newRecord.company_signature,
         newRecord.bank_name, newRecord.bank_account_no, newRecord.bank_ifsc, newRecord.bank_branch, newRecord.bank_account_holder, newRecord.bank_upi_id,
         JSON.stringify(newRecord.items), newRecord.subtotal, newRecord.discount_rate, newRecord.discount_amount, newRecord.tax_type, newRecord.gst_rate,
-        newRecord.cgst_amount, newRecord.sgst_amount, newRecord.igst_amount, newRecord.total_tax, newRecord.round_off, newRecord.grand_total, newRecord.grand_total_in_words,
+        newRecord.cgst_amount, newRecord.sgst_amount, newRecord.igst_amount, newRecord.total_tax, newRecord.additional_charges, JSON.stringify(newRecord.additional_charges_details), newRecord.round_off, newRecord.grand_total, newRecord.grand_total_in_words,
         newRecord.currency_symbol, newRecord.notes, newRecord.terms, newRecord.tenure_type, JSON.stringify(newRecord.tenure_details), newRecord.converted_from_id,
         newRecord.payment_id, newRecord.order_id, newRecord.payment_method
       ];
@@ -545,6 +550,8 @@ class InvoiceModel {
         sgst_amount: financials.sgst_amount,
         igst_amount: financials.igst_amount,
         total_tax: financials.total_tax,
+        additional_charges: financials.additional_charges,
+        additional_charges_details: financials.additional_charges_details,
         round_off: financials.round_off,
         grand_total: financials.grand_total,
         grand_total_in_words: financials.grand_total_in_words,
@@ -594,7 +601,7 @@ class InvoiceModel {
           company_name = ?, company_address = ?, company_phone = ?, company_email = ?, company_gstin = ?, company_pan = ?, company_logo = ?, company_stamp = ?, company_signature = ?,
           bank_name = ?, bank_account_no = ?, bank_ifsc = ?, bank_branch = ?, bank_account_holder = ?, bank_upi_id = ?,
           items = ?, subtotal = ?, discount_rate = ?, discount_amount = ?, tax_type = ?, gst_rate = ?,
-          cgst_amount = ?, sgst_amount = ?, igst_amount = ?, total_tax = ?, round_off = ?, grand_total = ?, grand_total_in_words = ?,
+          cgst_amount = ?, sgst_amount = ?, igst_amount = ?, total_tax = ?, additional_charges = ?, additional_charges_details = ?, round_off = ?, grand_total = ?, grand_total_in_words = ?,
           currency_symbol = ?, notes = ?, terms = ?, tenure_type = ?, tenure_details = ?
         WHERE id = ?
       `;
@@ -607,7 +614,7 @@ class InvoiceModel {
         merged.company_pan, merged.company_logo, merged.company_stamp, merged.company_signature,
         merged.bank_name, merged.bank_account_no, merged.bank_ifsc, merged.bank_branch, merged.bank_account_holder, merged.bank_upi_id,
         JSON.stringify(financials.items), financials.subtotal, financials.discount_rate, financials.discount_amount, financials.tax_type, financials.gst_rate,
-        financials.cgst_amount, financials.sgst_amount, financials.igst_amount, financials.total_tax, financials.round_off, financials.grand_total, financials.grand_total_in_words,
+        financials.cgst_amount, financials.sgst_amount, financials.igst_amount, financials.total_tax, financials.additional_charges, JSON.stringify(financials.additional_charges_details), financials.round_off, financials.grand_total, financials.grand_total_in_words,
         merged.currency_symbol, merged.notes, merged.terms, normalizedTenure.tenure_type, JSON.stringify(normalizedTenure.tenure_details),
         Number(id)
       ];

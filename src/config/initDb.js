@@ -413,6 +413,35 @@ let vendorRecordTableChecked = false;
 let companyAddressColsChecked = false;
 let companyBrandingColsChecked = false;
 let invoiceBrandingColsChecked = false;
+let invoiceAdditionalChargesColsChecked = false;
+
+/**
+ * Ensures additional_charges and additional_charges_details columns exist on invoices table.
+ */
+async function ensureInvoiceAdditionalChargesColumns() {
+  if (invoiceAdditionalChargesColsChecked) return;
+  const dbStatus = require('./database').getDbStatus();
+  if (!dbStatus.isMySQL) return;
+
+  try {
+    const cols = await query('SHOW COLUMNS FROM `invoices`');
+    const colNames = new Set((cols || []).map(c => c.Field));
+    const alterParts = [];
+    if (!colNames.has('additional_charges')) {
+      alterParts.push('ADD COLUMN `additional_charges` DECIMAL(12, 2) NOT NULL DEFAULT 0.00');
+    }
+    if (!colNames.has('additional_charges_details')) {
+      alterParts.push('ADD COLUMN `additional_charges_details` LONGTEXT DEFAULT NULL');
+    }
+    if (alterParts.length > 0) {
+      await query(`ALTER TABLE \`invoices\` ${alterParts.join(', ')}`);
+      logger.info(`[MySQL] Added additional_charges columns to invoices table (${alterParts.length} column(s)).`);
+    }
+    invoiceAdditionalChargesColsChecked = true;
+  } catch (err) {
+    logger.warn(`[MySQL] ensureInvoiceAdditionalChargesColumns check failed: ${err.message}`);
+  }
+}
 
 /**
  * Ensures stamp_url and signature_url columns exist on company_profile table.
@@ -829,6 +858,14 @@ async function _runInitializeDatabase() {
       } else {
         invoiceBrandingColsChecked = true;
       }
+      if (!(await isMetaSet('invoice_additional_charges_cols_v1'))) {
+        await ensureInvoiceAdditionalChargesColumns();
+        if (invoiceAdditionalChargesColsChecked) {
+          await setMeta('invoice_additional_charges_cols_v1', 'true');
+        }
+      } else {
+        invoiceAdditionalChargesColsChecked = true;
+      }
       logger.info('[MySQL] Schema already initialized. Instant startup completed.');
       mysqlInitialized = true;
       return true;
@@ -1014,6 +1051,10 @@ async function _runInitializeDatabase() {
     await ensureInvoiceBrandingColumns();
     if (invoiceBrandingColsChecked) {
       await setMeta('invoice_branding_cols_v1', 'true');
+    }
+    await ensureInvoiceAdditionalChargesColumns();
+    if (invoiceAdditionalChargesColsChecked) {
+      await setMeta('invoice_additional_charges_cols_v1', 'true');
     }
     mysqlInitialized = true;
     return true;

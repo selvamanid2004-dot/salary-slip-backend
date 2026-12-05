@@ -124,6 +124,38 @@ const PRODUCTS_CATALOG = [
   }
 ];
 
+function normalizeAdditionalCharges(rawDetails, rawTotal) {
+  let parsed = [];
+  if (Array.isArray(rawDetails)) {
+    parsed = rawDetails;
+  } else if (typeof rawDetails === 'string' && rawDetails.trim()) {
+    try {
+      const json = JSON.parse(rawDetails);
+      if (Array.isArray(json)) parsed = json;
+    } catch {
+      parsed = [];
+    }
+  }
+
+  let details = parsed
+    .map((entry, idx) => ({
+      id: entry?.id || `charge-${idx + 1}`,
+      label: String(entry?.label ?? entry?.title ?? entry?.name ?? '').trim(),
+      amount: Math.round(Math.max(0, parseFloat(entry?.amount) || 0) * 100) / 100
+    }))
+    .filter(e => e.amount > 0);
+
+  if (details.length === 0) {
+    const flatVal = Math.round(Math.max(0, parseFloat(rawTotal) || 0) * 100) / 100;
+    if (flatVal > 0) {
+      details = [{ id: 'charge-1', label: 'Additional Charges', amount: flatVal }];
+    }
+  }
+
+  const total = Math.round(details.reduce((sum, e) => sum + e.amount, 0) * 100) / 100;
+  return { additional_charges: total, additional_charges_details: details };
+}
+
 /**
  * Calculates all totals, taxes, and amounts in words for an invoice or quotation
  * @param {Object} data 
@@ -244,10 +276,13 @@ function calculateInvoiceFinancials(data) {
     }
   }
 
+  const { additional_charges: additionalCharges, additional_charges_details: additionalChargesDetails } =
+    normalizeAdditionalCharges(data.additional_charges_details, data.additional_charges);
+
   const parsedRoundOff = parseFloat(data.round_off);
   const roundOff = !Number.isNaN(parsedRoundOff) ? Math.round(parsedRoundOff * 100) / 100 : 0;
 
-  const grandTotal = Math.round(Math.max(0, taxableAmount + totalTax + roundOff) * 100) / 100;
+  const grandTotal = Math.round(Math.max(0, taxableAmount + totalTax + additionalCharges + roundOff) * 100) / 100;
   const currencyCode = data.currency_code || 'INR';
   const grandTotalInWords = numberToWords(grandTotal, currencyCode === 'INR' ? 'Rupees' : 'Dollars');
 
@@ -266,6 +301,8 @@ function calculateInvoiceFinancials(data) {
     sgst_amount: sgstAmount,
     igst_amount: igstAmount,
     total_tax: totalTax,
+    additional_charges: additionalCharges,
+    additional_charges_details: additionalChargesDetails,
     round_off: roundOff,
     grand_total: grandTotal,
     grand_total_in_words: grandTotalInWords
@@ -275,6 +312,7 @@ function calculateInvoiceFinancials(data) {
 module.exports = {
   IT_SERVICES_CATALOG,
   PRODUCTS_CATALOG,
+  normalizeAdditionalCharges,
   calculateInvoiceFinancials
 };
 
