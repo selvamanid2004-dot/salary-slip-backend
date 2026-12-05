@@ -42,12 +42,12 @@ const seedCompany = {
   logo_url: '',
   stamp_url: '',
   signature_url: '',
-  bank_name: 'HDFC Bank Ltd.',
+  bank_name: 'ICICI Bank',
   bank_account_no: '50200084920194',
-  bank_ifsc_code: 'HDFC0001234',
+  bank_ifsc_code: 'ICIC0001234',
   bank_branch: 'Cyber City DLF Phase 2, Gurugram',
   bank_account_holder: 'Apex Global Technologies Ltd.',
-  bank_upi_id: 'apexglobal@okhdfcbank'
+  bank_upi_id: 'apexglobal@icici'
 };
 
 const seedInvoices = [
@@ -75,12 +75,12 @@ const seedInvoices = [
     company_gstin: '07AAAAA0000A1Z5',
     company_pan: 'AAACA1234F',
     company_logo: '',
-    bank_name: 'HDFC Bank Ltd.',
+    bank_name: 'ICICI Bank',
     bank_account_no: '50200084920194',
-    bank_ifsc: 'HDFC0001234',
+    bank_ifsc: 'ICIC0001234',
     bank_branch: 'Cyber City DLF Phase 2, Gurugram',
     bank_account_holder: 'Apex Global Technologies Ltd.',
-    bank_upi_id: 'apexglobal@okhdfcbank',
+    bank_upi_id: 'apexglobal@icici',
     items: [
       {
         id: 1,
@@ -144,12 +144,12 @@ const seedInvoices = [
     company_gstin: '',
     company_pan: 'AAACA1234F',
     company_logo: '',
-    bank_name: 'HDFC Bank Ltd.',
+    bank_name: 'ICICI Bank',
     bank_account_no: '50200084920194',
-    bank_ifsc: 'HDFC0001234',
+    bank_ifsc: 'ICIC0001234',
     bank_branch: 'Cyber City DLF Phase 2, Gurugram',
     bank_account_holder: 'Apex Global Technologies Ltd.',
-    bank_upi_id: 'apexglobal@okhdfcbank',
+    bank_upi_id: 'apexglobal@icici',
     items: [
       {
         id: 1,
@@ -213,12 +213,12 @@ const seedInvoices = [
     company_gstin: '',
     company_pan: 'AAACA1234F',
     company_logo: '',
-    bank_name: 'HDFC Bank Ltd.',
+    bank_name: 'ICICI Bank',
     bank_account_no: '50200084920194',
-    bank_ifsc: 'HDFC0001234',
+    bank_ifsc: 'ICIC0001234',
     bank_branch: 'Cyber City DLF Phase 2, Gurugram',
     bank_account_holder: 'Apex Global Technologies Ltd.',
-    bank_upi_id: 'apexglobal@okhdfcbank',
+    bank_upi_id: 'apexglobal@icici',
     items: [
       {
         id: 1,
