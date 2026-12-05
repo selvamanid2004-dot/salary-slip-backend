@@ -8,7 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 const bcrypt = require('bcryptjs');
-const { initDatabasePool, query, inMemoryStore, getDbStatus } = require('./database');
+const { initDatabasePool, ensureMySQLConnection, query, inMemoryStore, getDbStatus } = require('./database');
 const logger = require('../utils/logger');
 
 const seedAdmin = {
@@ -682,33 +682,53 @@ async function ensureInvoiceRoundOffColumn() {
   }
 }
 
+let inMemorySeeded = false;
+let mysqlInitialized = false;
+
 async function waitForDatabaseReady() {
   if (initPromise) {
-    return initPromise;
+    await initPromise;
+  } else {
+    await initializeDatabase();
   }
-  return initializeDatabase();
+
+  if (!getDbStatus().isMySQL) {
+    const reconnected = await ensureMySQLConnection();
+    if (reconnected && !mysqlInitialized) {
+      initPromise = _runInitializeDatabase();
+      await initPromise;
+    }
+  }
 }
 
 function initializeDatabase() {
   if (initPromise) return initPromise;
-  initPromise = _runInitializeDatabase();
+  initPromise = _runInitializeDatabase().then((res) => {
+    if (!getDbStatus().isMySQL) {
+      initPromise = null;
+    }
+    return res;
+  });
   return initPromise;
 }
 
 async function _runInitializeDatabase() {
   const isConnected = await initDatabasePool();
 
-  // Populate In-Memory Store for immediate availability
-  inMemoryStore.company_profile = [seedCompany];
-  inMemoryStore.employees = JSON.parse(JSON.stringify(seedEmployees));
-  inMemoryStore.payrolls = JSON.parse(JSON.stringify(seedPayrolls));
-  inMemoryStore.admin_auth = [JSON.parse(JSON.stringify(seedAdmin))];
-  inMemoryStore.invoices = [];
-  inMemoryStore.vendor_payment_records = [];
+  // Populate In-Memory Store once for fallback availability
+  if (!inMemorySeeded) {
+    inMemoryStore.company_profile = [seedCompany];
+    inMemoryStore.employees = JSON.parse(JSON.stringify(seedEmployees));
+    inMemoryStore.payrolls = JSON.parse(JSON.stringify(seedPayrolls));
+    inMemoryStore.admin_auth = [JSON.parse(JSON.stringify(seedAdmin))];
+    inMemoryStore.invoices = [];
+    inMemoryStore.vendor_payment_records = [];
+    inMemorySeeded = true;
+  }
 
   if (!isConnected) {
-    logger.info('[Init] Seeded in-memory store with default Company, Employees, Payroll, Invoices/Quotes, and Admin user.');
-    return;
+    logger.warn('[Init] Live MySQL unavailable right now; using In-Memory Fallback Store until MySQL reconnects.');
+    return false;
   }
 
   // If MySQL is connected, execute DDL schema file or perform fast verification
@@ -810,7 +830,8 @@ async function _runInitializeDatabase() {
         invoiceBrandingColsChecked = true;
       }
       logger.info('[MySQL] Schema already initialized. Instant startup completed.');
-      return;
+      mysqlInitialized = true;
+      return true;
     }
 
     const schemaSqlPath = path.join(__dirname, 'schema.sql');
@@ -986,9 +1007,20 @@ async function _runInitializeDatabase() {
     if (companyAddressColsChecked) {
       await setMeta('company_address_cols_v1', 'true');
     }
+    await ensureCompanyBrandingColumns();
+    if (companyBrandingColsChecked) {
+      await setMeta('company_branding_cols_v1', 'true');
+    }
+    await ensureInvoiceBrandingColumns();
+    if (invoiceBrandingColsChecked) {
+      await setMeta('invoice_branding_cols_v1', 'true');
+    }
+    mysqlInitialized = true;
+    return true;
 
   } catch (err) {
     logger.error(`[MySQL] Initialization error: ${err.message}`, { stack: err.stack });
+    return false;
   }
 }
 

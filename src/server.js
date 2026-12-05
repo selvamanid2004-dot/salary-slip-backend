@@ -17,7 +17,7 @@ dotenv.config({ path: path.resolve(__dirname, '../.env') });
 const logger = require('./utils/logger');
 const requestLogger = require('./middleware/requestLogger');
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
-const { initializeDatabase } = require('./config/initDb');
+const { initializeDatabase, waitForDatabaseReady } = require('./config/initDb');
 const { getDbStatus } = require('./config/database');
 
 // Route imports
@@ -74,7 +74,8 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 app.use(requestLogger);
 
 // Health & Diagnostics Endpoint (Publicly accessible for uptime monitors / load balancers)
-app.get('/api/health', (req, res) => {
+app.get('/api/health', async (req, res) => {
+  await waitForDatabaseReady().catch(() => {});
   const dbStatus = getDbStatus();
   res.json({
     status: 'UP',
@@ -82,6 +83,17 @@ app.get('/api/health', (req, res) => {
     service: 'Employee Management & Salary Slip API',
     database: dbStatus
   });
+});
+
+// Ensure database initialization completes (or reconnects) before handling any API data request
+app.use('/api', async (req, res, next) => {
+  if (req.path === '/health') return next();
+  try {
+    await waitForDatabaseReady();
+  } catch (err) {
+    logger.warn(`[DB Middleware] Readiness check note: ${err.message}`);
+  }
+  next();
 });
 
 // Mount modular API routes (Protected routes strictly guarded by requireAuth)

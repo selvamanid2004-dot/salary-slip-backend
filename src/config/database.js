@@ -18,6 +18,10 @@ dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
 let pool = null;
 let isConnectedToMySQL = false;
+let lastDbError = null;
+let activeConnectPromise = null;
+let lastReconnectAttemptAt = 0;
+const RECONNECT_COOLDOWN_MS = 15000;
 
 // Fallback in-memory storage for immediate out-of-the-box development & testing
 const inMemoryStore = {
@@ -29,64 +33,142 @@ const inMemoryStore = {
   vendor_payment_records: []
 };
 
-/**
- * Creates and initializes the MySQL connection pool
- */
-async function initDatabasePool() {
-  const useSsl = process.env.DB_SSL === 'true' ||
-    (process.env.DB_HOST && (process.env.DB_HOST.includes('tidbcloud.com') || process.env.DB_HOST.includes('aivencloud.com')));
+function sanitizeDbError(err) {
+  if (!err) return null;
+  return {
+    code: err.code || 'DB_ERROR',
+    message: String(err.message || 'Unknown database connection error').slice(0, 240),
+    at: new Date().toISOString()
+  };
+}
 
+/**
+ * Builds the MySQL/TiDB connection config.
+ * Evaluates SSL against the resolved host so cloud defaults always use TLS
+ * even if DB_HOST / DB_SSL env vars are omitted on the host platform.
+ */
+function buildDbConfig() {
+  const host = (process.env.DB_HOST || 'gateway01.ap-southeast-1.prod.aws.tidbcloud.com').trim();
+  const port = parseInt(process.env.DB_PORT || '4000', 10);
+  const user = process.env.DB_USER || '48xDrYBjphQHLQj.root';
+  const password = process.env.DB_PASSWORD || 'SalarySlip_Secure_2026!Db';
+  const database = process.env.DB_NAME || 'salary_slip';
+
+  const isCloudMysql = host.includes('tidbcloud.com') || host.includes('aivencloud.com');
+  const useSsl = process.env.DB_SSL === 'true' || (process.env.DB_SSL !== 'false' && isCloudMysql);
   const sslOption = useSsl ? { minVersion: 'TLSv1.2', rejectUnauthorized: true } : undefined;
 
-  const dbConfig = {
-    host: process.env.DB_HOST || 'gateway01.ap-southeast-1.prod.aws.tidbcloud.com',
-    port: parseInt(process.env.DB_PORT || '4000', 10),
-    user: process.env.DB_USER || '48xDrYBjphQHLQj.root',
-    password: process.env.DB_PASSWORD || 'SalarySlip_Secure_2026!Db',
-    database: process.env.DB_NAME || 'salary_slip',
-    waitForConnections: true,
-    connectionLimit: 10,
-    queueLimit: 0,
-    decimalNumbers: true,
-    ...(sslOption ? { ssl: sslOption } : {})
+  return {
+    config: {
+      host,
+      port,
+      user,
+      password,
+      database,
+      waitForConnections: true,
+      connectionLimit: 10,
+      queueLimit: 0,
+      connectTimeout: 20000,
+      enableKeepAlive: true,
+      keepAliveInitialDelay: 10000,
+      decimalNumbers: true,
+      ...(sslOption ? { ssl: sslOption } : {})
+    },
+    sslOption
   };
+}
 
-  try {
-    // Instantiate the connection pool directly for fast startup
-    pool = mysql.createPool(dbConfig);
+/**
+ * Creates and initializes the MySQL connection pool with retry backoff.
+ */
+async function initDatabasePool({ maxAttempts = 3, retryDelayMs = 1500 } = {}) {
+  if (isConnectedToMySQL && pool) {
+    return true;
+  }
+  if (activeConnectPromise) {
+    return activeConnectPromise;
+  }
 
-    // Fast pool verification
-    try {
-      const connection = await pool.getConnection();
-      connection.release();
-    } catch (connErr) {
-      // If database does not exist (ER_BAD_DB_ERROR), create it and retry
-      if (connErr.code === 'ER_BAD_DB_ERROR') {
-        const tempConnection = await mysql.createConnection({
-          host: dbConfig.host,
-          port: dbConfig.port,
-          user: dbConfig.user,
-          password: dbConfig.password,
-          ...(sslOption ? { ssl: sslOption } : {})
-        });
-        await tempConnection.query(`CREATE DATABASE IF NOT EXISTS \`${dbConfig.database}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;`);
-        await tempConnection.end();
-        const retryConn = await pool.getConnection();
-        retryConn.release();
-      } else {
-        throw connErr;
+  activeConnectPromise = (async () => {
+    const { config: dbConfig, sslOption } = buildDbConfig();
+    let lastError = null;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      let candidatePool = null;
+      try {
+        candidatePool = mysql.createPool(dbConfig);
+
+        try {
+          const connection = await candidatePool.getConnection();
+          connection.release();
+        } catch (connErr) {
+          if (connErr.code === 'ER_BAD_DB_ERROR') {
+            const tempConnection = await mysql.createConnection({
+              host: dbConfig.host,
+              port: dbConfig.port,
+              user: dbConfig.user,
+              password: dbConfig.password,
+              connectTimeout: 20000,
+              ...(sslOption ? { ssl: sslOption } : {})
+            });
+            await tempConnection.query(`CREATE DATABASE IF NOT EXISTS \`${dbConfig.database}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;`);
+            await tempConnection.end();
+            const retryConn = await candidatePool.getConnection();
+            retryConn.release();
+          } else {
+            throw connErr;
+          }
+        }
+
+        if (pool && pool !== candidatePool) {
+          try { await pool.end(); } catch {}
+        }
+        pool = candidatePool;
+        isConnectedToMySQL = true;
+        lastDbError = null;
+        logger.info(`[MySQL] Successfully connected to MySQL database: ${dbConfig.database} on ${dbConfig.host}:${dbConfig.port}`);
+        return true;
+      } catch (error) {
+        lastError = error;
+        if (candidatePool) {
+          try { await candidatePool.end(); } catch {}
+        }
+        if (attempt < maxAttempts) {
+          const waitMs = retryDelayMs * attempt;
+          logger.warn(`[MySQL] Connection attempt ${attempt}/${maxAttempts} failed (${error.code || error.message}). Retrying in ${waitMs}ms...`);
+          await new Promise(resolve => setTimeout(resolve, waitMs));
+        }
       }
     }
 
-    isConnectedToMySQL = true;
-    logger.info(`[MySQL] Successfully connected to MySQL database: ${dbConfig.database} on ${dbConfig.host}:${dbConfig.port}`);
-    return true;
-  } catch (error) {
     isConnectedToMySQL = false;
-    logger.warn(`[MySQL] Could not connect to MySQL server at ${dbConfig.host}:${dbConfig.port} (${error.code || error.message}).`);
-    logger.warn(`[MySQL] Operating in resilient In-Memory Mock Mode. To connect MySQL, verify your service is running and configure backend/.env.`);
+    lastDbError = sanitizeDbError(lastError);
+    logger.error(`[MySQL] Could not connect to MySQL server at ${dbConfig.host}:${dbConfig.port} after ${maxAttempts} attempt(s) (${lastError?.code || lastError?.message}).`);
+    logger.warn(`[MySQL] Operating in resilient In-Memory Fallback Mode. Data in live MySQL remains untouched.`);
+    return false;
+  })();
+
+  try {
+    return await activeConnectPromise;
+  } finally {
+    activeConnectPromise = null;
+  }
+}
+
+/**
+ * Attempts to recover a MySQL connection if previously disconnected and cooldown has elapsed.
+ */
+async function ensureMySQLConnection() {
+  if (isConnectedToMySQL && pool) return true;
+  const now = Date.now();
+  if (activeConnectPromise) {
+    return activeConnectPromise;
+  }
+  if (now - lastReconnectAttemptAt < RECONNECT_COOLDOWN_MS) {
     return false;
   }
+  lastReconnectAttemptAt = now;
+  return initDatabasePool({ maxAttempts: 2, retryDelayMs: 1000 });
 }
 
 /**
@@ -302,13 +384,15 @@ function getDbStatus() {
   return {
     isMySQL: isConnectedToMySQL,
     mode: isConnectedToMySQL ? 'MySQL Database (Live)' : 'In-Memory Fallback Store (Resilient Development Mode)',
-    database: process.env.DB_NAME || 'salary_slip_db',
-    host: process.env.DB_HOST || 'localhost'
+    database: process.env.DB_NAME || 'salary_slip',
+    host: (process.env.DB_HOST || 'gateway01.ap-southeast-1.prod.aws.tidbcloud.com').trim(),
+    ...(isConnectedToMySQL || !lastDbError ? {} : { lastError: lastDbError })
   };
 }
 
 module.exports = {
   initDatabasePool,
+  ensureMySQLConnection,
   query,
   withTransaction,
   getDbStatus,
