@@ -69,17 +69,20 @@ class InvoiceController {
    */
   static async create(req, res, next) {
     try {
-      const { client_name, client_phone, items } = req.body;
+      const { client_name, client_phone, items, additional_charges, additional_charges_details } = req.body;
       if (!client_name || !client_phone) {
         return res.status(400).json({
           success: false,
           message: 'Client Name and Contact Number are required.'
         });
       }
-      if (!items || !Array.isArray(items) || items.length === 0) {
+      const hasAdditionalCharges =
+        (parseFloat(additional_charges) || 0) > 0 ||
+        (Array.isArray(additional_charges_details) && additional_charges_details.some(c => (parseFloat(c?.amount) || 0) > 0));
+      if ((!items || !Array.isArray(items) || items.length === 0) && !hasAdditionalCharges) {
         return res.status(400).json({
           success: false,
-          message: 'At least one service or product line item is required.'
+          message: 'At least one service, product line item, or additional charge is required.'
         });
       }
 

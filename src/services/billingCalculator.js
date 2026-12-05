@@ -124,6 +124,14 @@ const PRODUCTS_CATALOG = [
   }
 ];
 
+function parseNum(value, fallback = 0) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : fallback;
+  const cleaned = String(value ?? '').replace(/,/g, '').trim();
+  if (!cleaned) return fallback;
+  const parsed = parseFloat(cleaned);
+  return Number.isNaN(parsed) ? fallback : parsed;
+}
+
 function normalizeAdditionalCharges(rawDetails, rawTotal) {
   let parsed = [];
   if (Array.isArray(rawDetails)) {
@@ -141,12 +149,12 @@ function normalizeAdditionalCharges(rawDetails, rawTotal) {
     .map((entry, idx) => ({
       id: entry?.id || `charge-${idx + 1}`,
       label: String(entry?.label ?? entry?.title ?? entry?.name ?? '').trim(),
-      amount: Math.round(Math.max(0, parseFloat(entry?.amount) || 0) * 100) / 100
+      amount: Math.round(Math.max(0, parseNum(entry?.amount, 0)) * 100) / 100
     }))
     .filter(e => e.amount > 0);
 
   if (details.length === 0) {
-    const flatVal = Math.round(Math.max(0, parseFloat(rawTotal) || 0) * 100) / 100;
+    const flatVal = Math.round(Math.max(0, parseNum(rawTotal, 0)) * 100) / 100;
     if (flatVal > 0) {
       details = [{ id: 'charge-1', label: 'Additional Charges', amount: flatVal }];
     }
@@ -168,7 +176,7 @@ function calculateInvoiceFinancials(data) {
   // Normalize items (services keep manual amount without qty/tenure multiplication; products use qty * rate)
   let subtotal = 0;
   const items = rawItems.map((item, index) => {
-    const itemType = item.item_type === 'product' ? 'product' : 'service';
+    const itemType = String(item.item_type || '').trim().toLowerCase() === 'product' ? 'product' : 'service';
     const defaultTitle = itemType === 'product' ? 'Product' : 'IT Service';
     const sacCode = item.sac_code !== undefined && item.sac_code !== null && String(item.sac_code).trim() !== ''
       ? String(item.sac_code).trim()
@@ -178,12 +186,12 @@ function calculateInvoiceFinancials(data) {
       const metricType = item.metric_type === 'tenure' ? 'tenure' : 'qnt';
       const tenure = metricType === 'tenure' ? String(item.tenure || '').trim() : '';
       const qtyRaw = item.qty !== undefined && item.qty !== null && String(item.qty).trim() !== ''
-        ? (Number.isNaN(Number(item.qty)) ? String(item.qty).trim() : Math.max(0, parseFloat(item.qty)))
+        ? (Number.isNaN(Number(item.qty)) ? String(item.qty).trim() : Math.max(0, parseNum(item.qty, 0)))
         : '';
       const rawAmount = item.rate !== undefined && item.rate !== ''
         ? item.rate
         : (item.charge !== undefined && item.charge !== '' ? item.charge : (item.amount ?? 0));
-      const manualAmount = Math.round(Math.max(0, parseFloat(rawAmount) || 0) * 100) / 100;
+      const manualAmount = Math.round(Math.max(0, parseNum(rawAmount, 0)) * 100) / 100;
       subtotal += manualAmount;
 
       return {
@@ -201,8 +209,10 @@ function calculateInvoiceFinancials(data) {
       };
     }
 
-    const qty = Math.max(0, parseFloat(item.qty !== undefined && item.qty !== '' ? item.qty : 1) || 0);
-    const rate = Math.max(0, parseFloat(item.rate !== undefined ? item.rate : (item.charge ?? 0)) || 0);
+    const qty = (item.qty !== undefined && item.qty !== null && String(item.qty).trim() !== '')
+      ? Math.max(0, parseNum(item.qty, 0))
+      : 1;
+    const rate = Math.max(0, parseNum(item.rate !== undefined && item.rate !== '' ? item.rate : (item.charge ?? 0), 0));
     const amount = Math.round((qty * rate) * 100) / 100;
     subtotal += amount;
 
@@ -223,11 +233,11 @@ function calculateInvoiceFinancials(data) {
 
   // Discount calculation
   let discountAmount = 0;
-  const discountRate = parseFloat(data.discount_rate || 0);
+  const discountRate = Math.max(0, parseNum(data.discount_rate, 0));
   if (discountRate > 0) {
     discountAmount = Math.round(((subtotal * discountRate) / 100) * 100) / 100;
-  } else if (parseFloat(data.discount_amount || 0) > 0) {
-    discountAmount = Math.min(subtotal, parseFloat(data.discount_amount));
+  } else if (parseNum(data.discount_amount, 0) > 0) {
+    discountAmount = Math.min(subtotal, parseNum(data.discount_amount, 0));
   }
 
   const taxableAmount = Math.max(0, subtotal - discountAmount);
@@ -245,19 +255,19 @@ function calculateInvoiceFinancials(data) {
   if (billType === 'gst') {
     const requestedTaxType = data.tax_type;
     const hasExplicitCgst =
-      data.cgst_rate !== undefined && data.cgst_rate !== null && data.cgst_rate !== '' && !Number.isNaN(parseFloat(data.cgst_rate));
+      data.cgst_rate !== undefined && data.cgst_rate !== null && String(data.cgst_rate).trim() !== '' && !Number.isNaN(parseNum(data.cgst_rate, NaN));
     const hasExplicitSgst =
-      data.sgst_rate !== undefined && data.sgst_rate !== null && data.sgst_rate !== '' && !Number.isNaN(parseFloat(data.sgst_rate));
+      data.sgst_rate !== undefined && data.sgst_rate !== null && String(data.sgst_rate).trim() !== '' && !Number.isNaN(parseNum(data.sgst_rate, NaN));
     const hasExplicitIgst =
-      data.igst_rate !== undefined && data.igst_rate !== null && data.igst_rate !== '' && !Number.isNaN(parseFloat(data.igst_rate));
-    const parsedGstRate = parseFloat(data.gst_rate);
+      data.igst_rate !== undefined && data.igst_rate !== null && String(data.igst_rate).trim() !== '' && !Number.isNaN(parseNum(data.igst_rate, NaN));
+    const parsedGstRate = parseNum(data.gst_rate, NaN);
     const hasGstRate =
-      data.gst_rate !== undefined && data.gst_rate !== null && data.gst_rate !== '' && !Number.isNaN(parsedGstRate);
+      data.gst_rate !== undefined && data.gst_rate !== null && String(data.gst_rate).trim() !== '' && !Number.isNaN(parsedGstRate);
 
     if (requestedTaxType === 'igst') {
       taxType = 'igst';
       gstRate = hasExplicitIgst
-        ? Math.max(0, parseFloat(data.igst_rate))
+        ? Math.max(0, parseNum(data.igst_rate, 0))
         : (hasGstRate ? Math.max(0, parsedGstRate) : 0);
       gstRate = Math.round(gstRate * 100) / 100;
       igstAmount = Math.round(((taxableAmount * gstRate) / 100) * 100) / 100;
@@ -265,8 +275,8 @@ function calculateInvoiceFinancials(data) {
     } else {
       taxType = 'cgst_sgst';
       const fallbackTotal = hasGstRate ? Math.max(0, parsedGstRate) : 0;
-      cgstRate = hasExplicitCgst ? Math.max(0, parseFloat(data.cgst_rate)) : fallbackTotal / 2;
-      sgstRate = hasExplicitSgst ? Math.max(0, parseFloat(data.sgst_rate)) : fallbackTotal / 2;
+      cgstRate = hasExplicitCgst ? Math.max(0, parseNum(data.cgst_rate, 0)) : fallbackTotal / 2;
+      sgstRate = hasExplicitSgst ? Math.max(0, parseNum(data.sgst_rate, 0)) : fallbackTotal / 2;
       cgstRate = Math.round(cgstRate * 100) / 100;
       sgstRate = Math.round(sgstRate * 100) / 100;
       gstRate = Math.round((cgstRate + sgstRate) * 100) / 100;
@@ -279,7 +289,7 @@ function calculateInvoiceFinancials(data) {
   const { additional_charges: additionalCharges, additional_charges_details: additionalChargesDetails } =
     normalizeAdditionalCharges(data.additional_charges_details, data.additional_charges);
 
-  const parsedRoundOff = parseFloat(data.round_off);
+  const parsedRoundOff = parseNum(data.round_off, NaN);
   const roundOff = !Number.isNaN(parsedRoundOff) ? Math.round(parsedRoundOff * 100) / 100 : 0;
 
   const grandTotal = Math.round(Math.max(0, taxableAmount + totalTax + additionalCharges + roundOff) * 100) / 100;

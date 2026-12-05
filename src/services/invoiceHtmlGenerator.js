@@ -131,7 +131,15 @@ function generateInvoiceHtml(invoice, company) {
           </tr>
         </thead>
         <tbody>
-          ${sectionItems.map((item, idx) => `
+          ${sectionItems.map((item, idx) => {
+            const pQty = item.qty !== undefined && item.qty !== null && String(item.qty).trim() !== ''
+              ? Math.max(0, parseFloat(item.qty) || 0)
+              : 1;
+            const pRate = Math.max(0, parseFloat(item.rate) || 0);
+            const pAmount = (item.amount !== undefined && item.amount !== null && !Number.isNaN(Number(item.amount)))
+              ? Number(item.amount)
+              : Math.round(pQty * pRate * 100) / 100;
+            return `
             <tr>
               <td class="text-center" style="color: #4b5563;">${idx + 1}</td>
               <td>
@@ -139,11 +147,11 @@ function generateInvoiceHtml(invoice, company) {
                 ${item.description ? `<div class="service-desc">${escapeHtml(item.description)}</div>` : ''}
               </td>
               ${isGst ? `<td class="text-center"><span class="sac-badge">${escapeHtml(item.sac_code || '—')}</span></td>` : ''}
-              <td class="text-center">${item.qty || 1}</td>
-              <td class="text-right">${formatCurrency(item.rate || 0, currencySymbol)}</td>
-              <td class="text-right" style="font-weight: 700; color: #111827;">${formatCurrency(item.amount || 0, currencySymbol)}</td>
-            </tr>
-          `).join('')}
+              <td class="text-center">${pQty}</td>
+              <td class="text-right">${formatCurrency(pRate, currencySymbol)}</td>
+              <td class="text-right" style="font-weight: 700; color: #111827;">${formatCurrency(pAmount, currencySymbol)}</td>
+            </tr>`;
+          }).join('')}
         </tbody>
       </table>
     `;
