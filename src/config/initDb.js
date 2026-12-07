@@ -581,6 +581,10 @@ async function ensureVendorTables() {
       ['quantity', 'DECIMAL(10, 2) NOT NULL DEFAULT 1.00'],
       ['unit', "VARCHAR(40) DEFAULT 'Unit'"],
       ['unit_price', 'DECIMAL(12, 2) NOT NULL DEFAULT 0.00'],
+      ['gst_enabled', 'TINYINT(1) NOT NULL DEFAULT 0'],
+      ['gst_percentage', 'DECIMAL(6, 2) NOT NULL DEFAULT 0.00'],
+      ['gst_amount', 'DECIMAL(12, 2) NOT NULL DEFAULT 0.00'],
+      ['final_total', 'DECIMAL(12, 2) NOT NULL DEFAULT 0.00'],
       ['transaction_date', "VARCHAR(20) DEFAULT ''"],
       ['payment_date', "VARCHAR(20) DEFAULT ''"],
       ['due_date', "VARCHAR(20) DEFAULT ''"],
@@ -926,13 +930,14 @@ async function _runInitializeDatabase() {
       } else {
         invoiceRoundOffColChecked = true;
       }
-      if (!(await isMetaSet('vendor_record_table_v1')) || !(await isMetaSet('vendor_record_enhanced_v1')) || !(await isMetaSet('vendor_bills_table_v1'))) {
+      if (!(await isMetaSet('vendor_record_table_v1')) || !(await isMetaSet('vendor_record_enhanced_v1')) || !(await isMetaSet('vendor_bills_table_v1')) || !(await isMetaSet('vendor_gst_cols_v1'))) {
         vendorRecordTableChecked = false;
         await ensureVendorTables();
         if (vendorRecordTableChecked) {
           await setMeta('vendor_record_table_v1', 'true');
           await setMeta('vendor_record_enhanced_v1', 'true');
           await setMeta('vendor_bills_table_v1', 'true');
+          await setMeta('vendor_gst_cols_v1', 'true');
         }
       } else {
         vendorRecordTableChecked = true;

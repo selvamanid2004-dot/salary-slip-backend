@@ -57,12 +57,86 @@ function parsePaymentHistory(raw) {
     }));
 }
 
-function derivePaymentStatus(productPrice, advancePaid) {
-  const total = round2(productPrice);
+function derivePaymentStatus(finalTotal, advancePaid) {
+  const total = round2(finalTotal);
   const paid = round2(advancePaid);
   if (total > 0 && paid >= total) return 'Paid';
   if (paid > 0) return 'Partial';
   return 'Pending';
+}
+
+function computeGstTotals(productPrice, gstEnabledInput, gstPercentageInput) {
+  const basePrice = round2(Math.max(0, Number(productPrice) || 0));
+  const gstEnabled = Boolean(
+    gstEnabledInput === true ||
+    gstEnabledInput === 1 ||
+    gstEnabledInput === '1' ||
+    String(gstEnabledInput).toLowerCase() === 'true'
+  );
+  const rawPct = Math.max(0, round2(Number(gstPercentageInput) || 0));
+  const gstPercentage = gstEnabled ? rawPct : 0;
+  const gstAmount = gstEnabled ? round2((basePrice * gstPercentage) / 100) : 0;
+  const finalTotal = round2(basePrice + gstAmount);
+  return { gstEnabled, gstPercentage, gstAmount, finalTotal };
+}
+
+function reconcilePaymentHistory(existingHistory, targetPaid, payDate, mode, reference) {
+  const target = round2(Math.max(0, targetPaid));
+  if (target <= 0) return [];
+  const list = Array.isArray(existingHistory) ? existingHistory.map(item => ({ ...item })) : [];
+  if (list.length === 0) {
+    return [{
+      id: `pay-${Date.now()}`,
+      date: payDate || todayIST(),
+      amount: target,
+      mode: mode || 'Bank Transfer',
+      reference: reference || '',
+      notes: 'Advance / Paid Entry',
+      recorded_at: new Date().toISOString()
+    }];
+  }
+  if (list.length === 1) {
+    return [{
+      ...list[0],
+      amount: target,
+      date: payDate || list[0].date || todayIST(),
+      mode: mode || list[0].mode || 'Bank Transfer',
+      reference: reference !== undefined ? reference : list[0].reference
+    }];
+  }
+
+  const currentSum = round2(list.reduce((sum, item) => sum + round2(item.amount), 0));
+  if (currentSum === target) return list;
+  if (target > currentSum) {
+    return [
+      ...list,
+      {
+        id: `pay-${Date.now()}`,
+        date: payDate || todayIST(),
+        amount: round2(target - currentSum),
+        mode: mode || 'Bank Transfer',
+        reference: reference || '',
+        notes: 'Updated Payment Adjustment',
+        recorded_at: new Date().toISOString()
+      }
+    ];
+  }
+
+  // Trim excess from tail while preserving chronological entries
+  let remaining = target;
+  const adjusted = [];
+  for (const item of list) {
+    if (remaining <= 0) break;
+    const amt = round2(item.amount);
+    if (amt <= remaining) {
+      adjusted.push({ ...item, amount: amt });
+      remaining = round2(remaining - amt);
+    } else {
+      adjusted.push({ ...item, amount: remaining });
+      remaining = 0;
+    }
+  }
+  return adjusted;
 }
 
 function computeDueMeta(dueDate, status) {
@@ -92,10 +166,16 @@ function normalizeRecord(row) {
   const productPrice = round2(row.product_price);
   const unitPrice = rawUnitPrice > 0 ? rawUnitPrice : round2(productPrice / (quantity || 1));
 
+  const { gstEnabled, gstPercentage, gstAmount, finalTotal } = computeGstTotals(
+    productPrice,
+    row.gst_enabled,
+    row.gst_percentage
+  );
+
   const paymentHistory = parsePaymentHistory(row.payment_history);
   const advancePaid = round2(row.advance_paid_amount);
-  const outstanding = round2(Math.max(0, productPrice - advancePaid));
-  const paymentStatus = derivePaymentStatus(productPrice, advancePaid);
+  const outstanding = round2(Math.max(0, finalTotal - advancePaid));
+  const paymentStatus = derivePaymentStatus(finalTotal, advancePaid);
 
   const transactionDate = cleanDateStr(row.transaction_date) || cleanDateStr(row.created_at) || '';
   const latestHistoryDate = paymentHistory.length > 0
@@ -115,6 +195,10 @@ function normalizeRecord(row) {
     unit: String(row.unit || 'Unit').trim() || 'Unit',
     unit_price: unitPrice,
     product_price: productPrice,
+    gst_enabled: gstEnabled,
+    gst_percentage: gstPercentage,
+    gst_amount: gstAmount,
+    final_total: finalTotal,
     advance_paid_amount: advancePaid,
     outstanding_balance: outstanding,
     transaction_date: transactionDate,
@@ -379,9 +463,15 @@ class VendorRecordModel {
       ];
     }
 
+    const { gstEnabled, gstPercentage, gstAmount, finalTotal } = computeGstTotals(
+      productPrice,
+      data.gst_enabled,
+      data.gst_percentage
+    );
+
     const paymentDate = cleanDateStr(data.payment_date) || (advancePaid > 0 ? transactionDate : '');
-    const outstandingBalance = round2(Math.max(0, productPrice - advancePaid));
-    const paymentStatus = derivePaymentStatus(productPrice, advancePaid);
+    const outstandingBalance = round2(Math.max(0, finalTotal - advancePaid));
+    const paymentStatus = derivePaymentStatus(finalTotal, advancePaid);
 
     const record = {
       vendor_name: String(data.vendor_name || '').trim(),
@@ -396,6 +486,10 @@ class VendorRecordModel {
       unit: String(data.unit || 'Unit').trim() || 'Unit',
       unit_price: unitPrice,
       product_price: productPrice,
+      gst_enabled: gstEnabled ? 1 : 0,
+      gst_percentage: gstPercentage,
+      gst_amount: gstAmount,
+      final_total: finalTotal,
       advance_paid_amount: advancePaid,
       outstanding_balance: outstandingBalance,
       transaction_date: transactionDate,
@@ -424,10 +518,11 @@ class VendorRecordModel {
       `INSERT INTO \`vendor_payment_records\` (
         vendor_name, vendor_company, mobile_number, email, gst_number, address,
         bill_reference, product_name, quantity, unit, unit_price, product_price,
+        gst_enabled, gst_percentage, gst_amount, final_total,
         advance_paid_amount, outstanding_balance,
         transaction_date, payment_date, due_date,
         payment_mode, payment_reference, payment_status, payment_history, notes
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         record.vendor_name,
         record.vendor_company,
@@ -441,6 +536,10 @@ class VendorRecordModel {
         record.unit,
         record.unit_price,
         record.product_price,
+        record.gst_enabled,
+        record.gst_percentage,
+        record.gst_amount,
+        record.final_total,
         record.advance_paid_amount,
         record.outstanding_balance,
         record.transaction_date,
@@ -472,6 +571,14 @@ class VendorRecordModel {
       ? rawUnitPrice
       : round2(productPrice / (quantity || 1));
 
+    const gstEnabledInput = data.gst_enabled !== undefined ? data.gst_enabled : existing.gst_enabled;
+    const gstPctInput = data.gst_percentage !== undefined ? data.gst_percentage : existing.gst_percentage;
+    const { gstEnabled, gstPercentage, gstAmount, finalTotal } = computeGstTotals(
+      productPrice,
+      gstEnabledInput,
+      gstPctInput
+    );
+
     const transactionDate = data.transaction_date !== undefined
       ? (cleanDateStr(data.transaction_date) || existing.transaction_date)
       : existing.transaction_date;
@@ -488,25 +595,13 @@ class VendorRecordModel {
       advancePaid = round2(paymentHistory.reduce((sum, item) => sum + item.amount, 0));
     } else if (data.advance_paid_amount !== undefined) {
       advancePaid = round2(data.advance_paid_amount);
-      if (paymentHistory.length === 0 && advancePaid > 0) {
-        paymentHistory = [{
-          id: `pay-${Date.now()}`,
-          date: cleanDateStr(data.payment_date) || existing.payment_date || transactionDate || todayIST(),
-          amount: advancePaid,
-          mode: paymentMode,
-          reference: paymentReference,
-          notes: 'Updated Payment Entry',
-          recorded_at: new Date().toISOString()
-        }];
-      } else if (paymentHistory.length === 1 && advancePaid >= 0) {
-        paymentHistory = [{
-          ...paymentHistory[0],
-          amount: advancePaid,
-          date: cleanDateStr(data.payment_date) || paymentHistory[0].date || transactionDate,
-          mode: paymentMode,
-          reference: paymentReference
-        }].filter(item => item.amount > 0);
-      }
+      paymentHistory = reconcilePaymentHistory(
+        paymentHistory,
+        advancePaid,
+        cleanDateStr(data.payment_date) || existing.payment_date || transactionDate || todayIST(),
+        paymentMode,
+        paymentReference
+      );
     } else {
       advancePaid = existing.advance_paid_amount;
     }
@@ -514,8 +609,8 @@ class VendorRecordModel {
     const paymentDate = data.payment_date !== undefined
       ? cleanDateStr(data.payment_date)
       : (existing.payment_date || (advancePaid > 0 ? transactionDate : ''));
-    const outstandingBalance = round2(Math.max(0, productPrice - advancePaid));
-    const paymentStatus = derivePaymentStatus(productPrice, advancePaid);
+    const outstandingBalance = round2(Math.max(0, finalTotal - advancePaid));
+    const paymentStatus = derivePaymentStatus(finalTotal, advancePaid);
 
     const merged = {
       vendor_name: data.vendor_name !== undefined ? String(data.vendor_name).trim() : existing.vendor_name,
@@ -530,6 +625,10 @@ class VendorRecordModel {
       unit: data.unit !== undefined ? (String(data.unit || 'Unit').trim() || 'Unit') : existing.unit,
       unit_price: unitPrice,
       product_price: productPrice,
+      gst_enabled: gstEnabled ? 1 : 0,
+      gst_percentage: gstPercentage,
+      gst_amount: gstAmount,
+      final_total: finalTotal,
       advance_paid_amount: advancePaid,
       outstanding_balance: outstandingBalance,
       transaction_date: transactionDate,
@@ -559,6 +658,7 @@ class VendorRecordModel {
       `UPDATE \`vendor_payment_records\` SET
         vendor_name = ?, vendor_company = ?, mobile_number = ?, email = ?, gst_number = ?, address = ?,
         bill_reference = ?, product_name = ?, quantity = ?, unit = ?, unit_price = ?, product_price = ?,
+        gst_enabled = ?, gst_percentage = ?, gst_amount = ?, final_total = ?,
         advance_paid_amount = ?, outstanding_balance = ?,
         transaction_date = ?, payment_date = ?, due_date = ?,
         payment_mode = ?, payment_reference = ?, payment_status = ?, payment_history = ?, notes = ?
@@ -576,6 +676,10 @@ class VendorRecordModel {
         merged.unit,
         merged.unit_price,
         merged.product_price,
+        merged.gst_enabled,
+        merged.gst_percentage,
+        merged.gst_amount,
+        merged.final_total,
         merged.advance_paid_amount,
         merged.outstanding_balance,
         merged.transaction_date,
@@ -749,6 +853,51 @@ class VendorRecordModel {
       ...normalizeBillMeta(row),
       file_data: base64Data
     };
+  }
+
+  static async updateBill(vendorRecordId, billId, billData) {
+    await ensureReady();
+    const billDate = cleanDateStr(billData?.bill_date) || todayIST();
+    const billReference = String(billData?.bill_reference || '').trim();
+    const notes = String(billData?.notes || '').trim();
+
+    if (!billReference) {
+      const err = new Error('Bill Reference Number is required.');
+      err.status = 400;
+      throw err;
+    }
+
+    const isMock = !getDbStatus().isMySQL;
+    if (isMock) {
+      const idx = (inMemoryStore.vendor_bills || []).findIndex(
+        b => Number(b.id) === Number(billId) && Number(b.vendor_record_id) === Number(vendorRecordId)
+      );
+      if (idx === -1) return null;
+      inMemoryStore.vendor_bills[idx] = {
+        ...inMemoryStore.vendor_bills[idx],
+        bill_date: billDate,
+        bill_reference: billReference,
+        notes
+      };
+      return normalizeBillMeta(inMemoryStore.vendor_bills[idx]);
+    }
+
+    const existing = await query(
+      'SELECT id FROM `vendor_bills` WHERE id = ? AND vendor_record_id = ? LIMIT 1',
+      [Number(billId), Number(vendorRecordId)]
+    );
+    if (!existing || existing.length === 0) return null;
+
+    await query(
+      'UPDATE `vendor_bills` SET bill_date = ?, bill_reference = ?, notes = ? WHERE id = ? AND vendor_record_id = ?',
+      [billDate, billReference, notes, Number(billId), Number(vendorRecordId)]
+    );
+
+    const updated = await query(
+      'SELECT id, vendor_record_id, file_name, mime_type, file_size, bill_date, bill_reference, notes, created_at FROM `vendor_bills` WHERE id = ? LIMIT 1',
+      [Number(billId)]
+    );
+    return updated && updated.length > 0 ? normalizeBillMeta(updated[0]) : null;
   }
 
   static async deleteBill(vendorRecordId, billId) {

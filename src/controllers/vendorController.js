@@ -34,7 +34,7 @@ class VendorController {
 
   static async create(req, res, next) {
     try {
-      const { vendor_name, mobile_number, address, product_name, product_price, unit_price, quantity, advance_paid_amount } = req.body;
+      const { vendor_name, mobile_number, address, product_name, product_price, unit_price, quantity, advance_paid_amount, gst_percentage } = req.body;
       if (!vendor_name || !String(vendor_name).trim()) {
         return res.status(400).json({ success: false, message: 'Vendor Name is required.' });
       }
@@ -51,9 +51,10 @@ class VendorController {
         Number(product_price) < 0 ||
         Number(unit_price) < 0 ||
         Number(advance_paid_amount) < 0 ||
+        Number(gst_percentage) < 0 ||
         (quantity !== undefined && Number(quantity) < 0)
       ) {
-        return res.status(400).json({ success: false, message: 'Quantities and amounts cannot be negative.' });
+        return res.status(400).json({ success: false, message: 'Quantities, GST percentage, and amounts cannot be negative.' });
       }
 
       const created = await VendorRecordModel.create(req.body);
@@ -71,14 +72,15 @@ class VendorController {
 
   static async update(req, res, next) {
     try {
-      const { product_price, unit_price, quantity, advance_paid_amount } = req.body;
+      const { product_price, unit_price, quantity, advance_paid_amount, gst_percentage } = req.body;
       if (
         (product_price !== undefined && Number(product_price) < 0) ||
         (unit_price !== undefined && Number(unit_price) < 0) ||
         (advance_paid_amount !== undefined && Number(advance_paid_amount) < 0) ||
+        (gst_percentage !== undefined && Number(gst_percentage) < 0) ||
         (quantity !== undefined && Number(quantity) < 0)
       ) {
-        return res.status(400).json({ success: false, message: 'Quantities and amounts cannot be negative.' });
+        return res.status(400).json({ success: false, message: 'Quantities, GST percentage, and amounts cannot be negative.' });
       }
       const updated = await VendorRecordModel.update(req.params.id, req.body);
       if (!updated) {
@@ -162,6 +164,26 @@ class VendorController {
       res.json({ success: true, data: bill });
     } catch (err) {
       logger.error(`[VendorController] getBillFile error: ${err.message}`);
+      next(err);
+    }
+  }
+
+  static async updateBill(req, res, next) {
+    try {
+      const updated = await VendorRecordModel.updateBill(req.params.id, req.params.billId, req.body);
+      if (!updated) {
+        return res.status(404).json({ success: false, message: 'Uploaded vendor bill not found' });
+      }
+      res.json({
+        success: true,
+        message: 'Uploaded vendor bill updated successfully.',
+        data: updated
+      });
+    } catch (err) {
+      if (err.status === 400) {
+        return res.status(400).json({ success: false, message: err.message });
+      }
+      logger.error(`[VendorController] updateBill error: ${err.message}`);
       next(err);
     }
   }

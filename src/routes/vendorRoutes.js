@@ -14,6 +14,7 @@ router.post('/:id/payments', VendorController.addPayment);
 router.get('/:id/bills', VendorController.listBills);
 router.post('/:id/bills', VendorController.uploadBills);
 router.get('/:id/bills/:billId', VendorController.getBillFile);
+router.put('/:id/bills/:billId', VendorController.updateBill);
 router.delete('/:id/bills/:billId', VendorController.deleteBill);
 router.put('/:id', VendorController.update);
 router.delete('/:id', VendorController.remove);
