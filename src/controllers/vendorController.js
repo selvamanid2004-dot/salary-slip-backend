@@ -1,6 +1,7 @@
 /**
  * @file vendorController.js
- * @description Simple controller for saving, listing, updating, and deleting Vendor Payment Records.
+ * @description Controller for saving, listing, filtering, updating, recording installments,
+ * and deleting Vendor Payment Records.
  */
 
 const VendorRecordModel = require('../models/Vendor');
@@ -9,7 +10,8 @@ const logger = require('../utils/logger');
 class VendorController {
   static async list(req, res, next) {
     try {
-      const records = await VendorRecordModel.getAll();
+      const { search, status, payment_mode, from_date, to_date } = req.query || {};
+      const records = await VendorRecordModel.getAll({ search, status, payment_mode, from_date, to_date });
       res.json({ success: true, count: records.length, data: records });
     } catch (err) {
       logger.error(`[VendorController] list error: ${err.message}`);
@@ -32,7 +34,7 @@ class VendorController {
 
   static async create(req, res, next) {
     try {
-      const { vendor_name, mobile_number, address, product_name, product_price, advance_paid_amount } = req.body;
+      const { vendor_name, mobile_number, address, product_name, product_price, unit_price, quantity, advance_paid_amount } = req.body;
       if (!vendor_name || !String(vendor_name).trim()) {
         return res.status(400).json({ success: false, message: 'Vendor Name is required.' });
       }
@@ -43,10 +45,15 @@ class VendorController {
         return res.status(400).json({ success: false, message: 'Address is required.' });
       }
       if (!product_name || !String(product_name).trim()) {
-        return res.status(400).json({ success: false, message: 'Product Name is required.' });
+        return res.status(400).json({ success: false, message: 'Product / Service Name is required.' });
       }
-      if (Number(product_price) < 0 || Number(advance_paid_amount) < 0) {
-        return res.status(400).json({ success: false, message: 'Amounts cannot be negative.' });
+      if (
+        Number(product_price) < 0 ||
+        Number(unit_price) < 0 ||
+        Number(advance_paid_amount) < 0 ||
+        (quantity !== undefined && Number(quantity) < 0)
+      ) {
+        return res.status(400).json({ success: false, message: 'Quantities and amounts cannot be negative.' });
       }
 
       const created = await VendorRecordModel.create(req.body);
@@ -64,6 +71,15 @@ class VendorController {
 
   static async update(req, res, next) {
     try {
+      const { product_price, unit_price, quantity, advance_paid_amount } = req.body;
+      if (
+        (product_price !== undefined && Number(product_price) < 0) ||
+        (unit_price !== undefined && Number(unit_price) < 0) ||
+        (advance_paid_amount !== undefined && Number(advance_paid_amount) < 0) ||
+        (quantity !== undefined && Number(quantity) < 0)
+      ) {
+        return res.status(400).json({ success: false, message: 'Quantities and amounts cannot be negative.' });
+      }
       const updated = await VendorRecordModel.update(req.params.id, req.body);
       if (!updated) {
         return res.status(404).json({ success: false, message: 'Vendor payment record not found' });
@@ -75,6 +91,28 @@ class VendorController {
       });
     } catch (err) {
       logger.error(`[VendorController] update error: ${err.message}`);
+      next(err);
+    }
+  }
+
+  static async addPayment(req, res, next) {
+    try {
+      const amount = Number(req.body.amount);
+      if (!Number.isFinite(amount) || amount <= 0) {
+        return res.status(400).json({ success: false, message: 'Payment amount must be greater than zero.' });
+      }
+      const updated = await VendorRecordModel.addPayment(req.params.id, req.body);
+      if (!updated) {
+        return res.status(404).json({ success: false, message: 'Vendor payment record not found' });
+      }
+      logger.info(`[VendorController] Recorded installment ₹${amount} for vendor record #${updated.id}`);
+      res.json({
+        success: true,
+        message: 'Payment installment recorded successfully.',
+        data: updated
+      });
+    } catch (err) {
+      logger.error(`[VendorController] addPayment error: ${err.message}`);
       next(err);
     }
   }

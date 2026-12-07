@@ -240,17 +240,34 @@ CREATE TABLE IF NOT EXISTS `active_sessions` (
   INDEX `idx_device` (`device_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 8. Simple Vendor Payment Records Table (Only 7 required fields + timestamps)
+-- 8. Enhanced Vendor Payment Records Table
 CREATE TABLE IF NOT EXISTS `vendor_payment_records` (
   `id` INT AUTO_INCREMENT PRIMARY KEY,
   `vendor_name` VARCHAR(150) NOT NULL,
+  `vendor_company` VARCHAR(150) DEFAULT '',
   `mobile_number` VARCHAR(50) NOT NULL,
+  `email` VARCHAR(150) DEFAULT '',
+  `gst_number` VARCHAR(50) DEFAULT '',
   `address` TEXT NOT NULL,
+  `bill_reference` VARCHAR(100) DEFAULT '',
   `product_name` VARCHAR(255) NOT NULL,
+  `quantity` DECIMAL(10, 2) NOT NULL DEFAULT 1.00,
+  `unit` VARCHAR(40) DEFAULT 'Unit',
+  `unit_price` DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
   `product_price` DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
   `advance_paid_amount` DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
   `outstanding_balance` DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+  `transaction_date` VARCHAR(20) DEFAULT '',
+  `payment_date` VARCHAR(20) DEFAULT '',
+  `due_date` VARCHAR(20) DEFAULT '',
+  `payment_mode` VARCHAR(50) DEFAULT 'Bank Transfer',
+  `payment_reference` VARCHAR(120) DEFAULT '',
+  `payment_status` VARCHAR(30) DEFAULT 'Pending',
+  `payment_history` LONGTEXT DEFAULT NULL,
+  `notes` TEXT DEFAULT NULL,
   `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  INDEX `idx_vpr_vendor` (`vendor_name`)
+  INDEX `idx_vpr_vendor` (`vendor_name`),
+  INDEX `idx_vpr_tx_date` (`transaction_date`),
+  INDEX `idx_vpr_status` (`payment_status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

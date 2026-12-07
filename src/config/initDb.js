@@ -541,19 +541,88 @@ async function ensureVendorTables() {
     await query(`CREATE TABLE IF NOT EXISTS \`vendor_payment_records\` (
       \`id\` INT AUTO_INCREMENT PRIMARY KEY,
       \`vendor_name\` VARCHAR(150) NOT NULL,
+      \`vendor_company\` VARCHAR(150) DEFAULT '',
       \`mobile_number\` VARCHAR(50) NOT NULL,
+      \`email\` VARCHAR(150) DEFAULT '',
+      \`gst_number\` VARCHAR(50) DEFAULT '',
       \`address\` TEXT NOT NULL,
+      \`bill_reference\` VARCHAR(100) DEFAULT '',
       \`product_name\` VARCHAR(255) NOT NULL,
+      \`quantity\` DECIMAL(10, 2) NOT NULL DEFAULT 1.00,
+      \`unit\` VARCHAR(40) DEFAULT 'Unit',
+      \`unit_price\` DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
       \`product_price\` DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
       \`advance_paid_amount\` DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
       \`outstanding_balance\` DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+      \`transaction_date\` VARCHAR(20) DEFAULT '',
+      \`payment_date\` VARCHAR(20) DEFAULT '',
+      \`due_date\` VARCHAR(20) DEFAULT '',
+      \`payment_mode\` VARCHAR(50) DEFAULT 'Bank Transfer',
+      \`payment_reference\` VARCHAR(120) DEFAULT '',
+      \`payment_status\` VARCHAR(30) DEFAULT 'Pending',
+      \`payment_history\` LONGTEXT DEFAULT NULL,
+      \`notes\` TEXT DEFAULT NULL,
       \`created_at\` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       \`updated_at\` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-      INDEX \`idx_vpr_vendor\` (\`vendor_name\`)
+      INDEX \`idx_vpr_vendor\` (\`vendor_name\`),
+      INDEX \`idx_vpr_tx_date\` (\`transaction_date\`),
+      INDEX \`idx_vpr_status\` (\`payment_status\`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
 
+    // Ensure enhanced columns exist on pre-existing vendor_payment_records tables
+    const cols = await query('SHOW COLUMNS FROM `vendor_payment_records`');
+    const colNames = new Set((cols || []).map(c => c.Field));
+
+    const requiredColumns = [
+      ['vendor_company', "VARCHAR(150) DEFAULT ''"],
+      ['email', "VARCHAR(150) DEFAULT ''"],
+      ['gst_number', "VARCHAR(50) DEFAULT ''"],
+      ['bill_reference', "VARCHAR(100) DEFAULT ''"],
+      ['quantity', 'DECIMAL(10, 2) NOT NULL DEFAULT 1.00'],
+      ['unit', "VARCHAR(40) DEFAULT 'Unit'"],
+      ['unit_price', 'DECIMAL(12, 2) NOT NULL DEFAULT 0.00'],
+      ['transaction_date', "VARCHAR(20) DEFAULT ''"],
+      ['payment_date', "VARCHAR(20) DEFAULT ''"],
+      ['due_date', "VARCHAR(20) DEFAULT ''"],
+      ['payment_mode', "VARCHAR(50) DEFAULT 'Bank Transfer'"],
+      ['payment_reference', "VARCHAR(120) DEFAULT ''"],
+      ['payment_status', "VARCHAR(30) DEFAULT 'Pending'"],
+      ['payment_history', 'LONGTEXT DEFAULT NULL'],
+      ['notes', 'TEXT DEFAULT NULL']
+    ];
+
+    const alterParts = [];
+    for (const [col, def] of requiredColumns) {
+      if (!colNames.has(col)) {
+        alterParts.push(`ADD COLUMN \`${col}\` ${def}`);
+      }
+    }
+
+    if (alterParts.length > 0) {
+      await query(`ALTER TABLE \`vendor_payment_records\` ${alterParts.join(', ')}`);
+      logger.info(`[MySQL] Added ${alterParts.length} enhanced column(s) to vendor_payment_records table.`);
+    }
+
+    // Ensure helpful indexes exist on pre-existing tables
+    const indexes = await query('SHOW INDEX FROM `vendor_payment_records`');
+    const indexNames = new Set((indexes || []).map(i => i.Key_name));
+    if (!indexNames.has('idx_vpr_tx_date')) {
+      try {
+        await query('ALTER TABLE `vendor_payment_records` ADD INDEX `idx_vpr_tx_date` (`transaction_date`)');
+      } catch (idxErr) {
+        logger.debug(`[MySQL] Note adding idx_vpr_tx_date: ${idxErr.message}`);
+      }
+    }
+    if (!indexNames.has('idx_vpr_status')) {
+      try {
+        await query('ALTER TABLE `vendor_payment_records` ADD INDEX `idx_vpr_status` (`payment_status`)');
+      } catch (idxErr) {
+        logger.debug(`[MySQL] Note adding idx_vpr_status: ${idxErr.message}`);
+      }
+    }
+
     vendorRecordTableChecked = true;
-    logger.info('[MySQL] Verified vendor_payment_records table.');
+    logger.info('[MySQL] Verified enhanced vendor_payment_records table.');
   } catch (err) {
     logger.warn(`[MySQL] ensureVendorTables check failed: ${err.message}`);
   }
@@ -839,10 +908,12 @@ async function _runInitializeDatabase() {
       } else {
         invoiceRoundOffColChecked = true;
       }
-      if (!(await isMetaSet('vendor_record_table_v1'))) {
+      if (!(await isMetaSet('vendor_record_table_v1')) || !(await isMetaSet('vendor_record_enhanced_v1'))) {
+        vendorRecordTableChecked = false;
         await ensureVendorTables();
         if (vendorRecordTableChecked) {
           await setMeta('vendor_record_table_v1', 'true');
+          await setMeta('vendor_record_enhanced_v1', 'true');
         }
       } else {
         vendorRecordTableChecked = true;

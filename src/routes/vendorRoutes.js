@@ -10,6 +10,7 @@ const VendorController = require('../controllers/vendorController');
 router.get('/', VendorController.list);
 router.get('/:id', VendorController.getById);
 router.post('/', VendorController.create);
+router.post('/:id/payments', VendorController.addPayment);
 router.put('/:id', VendorController.update);
 router.delete('/:id', VendorController.remove);
 
