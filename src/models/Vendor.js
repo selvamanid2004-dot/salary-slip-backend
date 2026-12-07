@@ -131,19 +131,152 @@ function normalizeRecord(row) {
   };
 }
 
+const path = require('path');
+
+const MAX_BILL_BYTES = 10 * 1024 * 1024; // 10 MB per uploaded file
+
+function sanitizeFileName(name) {
+  const base = path.basename(String(name || 'document').trim());
+  const cleaned = base.replace(/[^\w.\-() ]+/g, '_').replace(/^\.+/, '');
+  return cleaned || 'vendor_bill';
+}
+
+function detectAllowedFileType(buffer, declaredMime, fileName) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 4) return null;
+
+  const isPdfMagic = buffer.slice(0, 4).toString('ascii') === '%PDF';
+  const isPngMagic =
+    buffer.length >= 8 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a;
+  const isJpgMagic = buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+
+  const ext = path.extname(String(fileName || '')).toLowerCase();
+  const mime = String(declaredMime || '').toLowerCase().trim();
+
+  if (isPdfMagic && (ext === '.pdf' || mime === 'application/pdf' || !mime)) {
+    return 'application/pdf';
+  }
+  if (isPngMagic && (ext === '.png' || mime === 'image/png' || !mime)) {
+    return 'image/png';
+  }
+  if (isJpgMagic && (ext === '.jpg' || ext === '.jpeg' || mime === 'image/jpeg' || mime === 'image/jpg' || !mime)) {
+    return 'image/jpeg';
+  }
+  return null;
+}
+
+function parseAndValidateBillPayload(item) {
+  const fileName = sanitizeFileName(item?.file_name || item?.fileName);
+  const billDate = cleanDateStr(item?.bill_date || item?.billDate) || todayIST();
+  const billReference = String(item?.bill_reference || item?.billReference || '').trim();
+  const notes = String(item?.notes || '').trim();
+
+  if (!billReference) {
+    const err = new Error(`Bill Reference Number is required for "${fileName}".`);
+    err.status = 400;
+    throw err;
+  }
+
+  let rawData = String(item?.file_data || item?.fileData || '').trim();
+  let declaredMime = String(item?.mime_type || item?.mimeType || '').trim();
+
+  const dataUrlMatch = /^data:([^;]+);base64,(.+)$/s.exec(rawData);
+  if (dataUrlMatch) {
+    declaredMime = declaredMime || dataUrlMatch[1];
+    rawData = dataUrlMatch[2];
+  }
+
+  if (!rawData) {
+    const err = new Error(`File content is missing for "${fileName}".`);
+    err.status = 400;
+    throw err;
+  }
+
+  const buffer = Buffer.from(rawData.replace(/\s+/g, ''), 'base64');
+  if (!buffer || buffer.length === 0) {
+    const err = new Error(`Uploaded file "${fileName}" is empty.`);
+    err.status = 400;
+    throw err;
+  }
+  if (buffer.length > MAX_BILL_BYTES) {
+    const err = new Error(`"${fileName}" exceeds the 10 MB maximum file size.`);
+    err.status = 400;
+    throw err;
+  }
+
+  const verifiedMime = detectAllowedFileType(buffer, declaredMime, fileName);
+  if (!verifiedMime) {
+    const err = new Error(`"${fileName}" is not a valid PDF, JPG, JPEG, or PNG document.`);
+    err.status = 400;
+    throw err;
+  }
+
+  return {
+    file_name: fileName,
+    mime_type: verifiedMime,
+    file_size: buffer.length,
+    bill_date: billDate,
+    bill_reference: billReference,
+    notes,
+    file_data: buffer
+  };
+}
+
+function normalizeBillMeta(row) {
+  return {
+    id: Number(row.id),
+    vendor_record_id: Number(row.vendor_record_id),
+    file_name: String(row.file_name || 'document'),
+    mime_type: String(row.mime_type || 'application/octet-stream'),
+    file_size: Number(row.file_size) || 0,
+    bill_date: cleanDateStr(row.bill_date),
+    bill_reference: String(row.bill_reference || '').trim(),
+    notes: String(row.notes || '').trim(),
+    created_at: row.created_at
+  };
+}
+
 class VendorRecordModel {
   static async getAll(filters = {}) {
     await ensureReady();
     const isMock = !getDbStatus().isMySQL;
     let records;
+    const billsByVendorId = new Map();
 
     if (isMock) {
       const list = [...(inMemoryStore.vendor_payment_records || [])];
       records = list.sort((a, b) => Number(b.id) - Number(a.id)).map(normalizeRecord);
+      for (const b of (inMemoryStore.vendor_bills || [])) {
+        const key = Number(b.vendor_record_id);
+        if (!billsByVendorId.has(key)) billsByVendorId.set(key, []);
+        billsByVendorId.get(key).push(normalizeBillMeta(b));
+      }
     } else {
-      const rows = await query('SELECT * FROM `vendor_payment_records` ORDER BY id DESC');
+      const [rows, billRows] = await Promise.all([
+        query('SELECT * FROM `vendor_payment_records` ORDER BY id DESC'),
+        query(
+          'SELECT id, vendor_record_id, file_name, mime_type, file_size, bill_date, bill_reference, notes, created_at FROM `vendor_bills` ORDER BY bill_date DESC, id DESC'
+        )
+      ]);
+      for (const b of (billRows || [])) {
+        const key = Number(b.vendor_record_id);
+        if (!billsByVendorId.has(key)) billsByVendorId.set(key, []);
+        billsByVendorId.get(key).push(normalizeBillMeta(b));
+      }
       records = (rows || []).map(normalizeRecord);
     }
+
+    records = records.map((rec) => {
+      const bills = billsByVendorId.get(Number(rec.id)) || [];
+      return { ...rec, bills, bill_count: bills.length };
+    });
 
     const search = String(filters.search || '').trim().toLowerCase();
     const status = String(filters.status || '').trim();
@@ -153,6 +286,9 @@ class VendorRecordModel {
 
     return records.filter((rec) => {
       if (search) {
+        const billSearchTerms = (rec.bills || [])
+          .map(b => `${b.file_name} ${b.bill_reference} ${b.bill_date}`)
+          .join(' ');
         const haystack = [
           rec.vendor_name,
           rec.vendor_company,
@@ -163,7 +299,8 @@ class VendorRecordModel {
           rec.product_name,
           rec.payment_reference,
           rec.address,
-          rec.notes
+          rec.notes,
+          billSearchTerms
         ]
           .join(' ')
           .toLowerCase();
@@ -194,10 +331,16 @@ class VendorRecordModel {
     const isMock = !getDbStatus().isMySQL;
     if (isMock) {
       const found = (inMemoryStore.vendor_payment_records || []).find(r => Number(r.id) === Number(id));
-      return found ? normalizeRecord(found) : null;
+      if (!found) return null;
+      const bills = (inMemoryStore.vendor_bills || [])
+        .filter(b => Number(b.vendor_record_id) === Number(id))
+        .map(normalizeBillMeta);
+      return { ...normalizeRecord(found), bills, bill_count: bills.length };
     }
     const rows = await query('SELECT * FROM `vendor_payment_records` WHERE id = ? LIMIT 1', [Number(id)]);
-    return rows && rows.length > 0 ? normalizeRecord(rows[0]) : null;
+    if (!rows || rows.length === 0) return null;
+    const bills = await this.getBills(id);
+    return { ...normalizeRecord(rows[0]), bills, bill_count: bills.length };
   }
 
   static async create(data) {
@@ -496,13 +639,145 @@ class VendorRecordModel {
     });
   }
 
+  static async getBills(vendorRecordId) {
+    await ensureReady();
+    const isMock = !getDbStatus().isMySQL;
+    if (isMock) {
+      return (inMemoryStore.vendor_bills || [])
+        .filter(b => Number(b.vendor_record_id) === Number(vendorRecordId))
+        .sort((a, b) => Number(b.id) - Number(a.id))
+        .map(normalizeBillMeta);
+    }
+    const rows = await query(
+      'SELECT id, vendor_record_id, file_name, mime_type, file_size, bill_date, bill_reference, notes, created_at FROM `vendor_bills` WHERE vendor_record_id = ? ORDER BY bill_date DESC, id DESC',
+      [Number(vendorRecordId)]
+    );
+    return (rows || []).map(normalizeBillMeta);
+  }
+
+  static async addBills(vendorRecordId, billsInput) {
+    await ensureReady();
+    const existing = await this.getById(vendorRecordId);
+    if (!existing) return null;
+
+    const rawList = Array.isArray(billsInput) ? billsInput : [billsInput];
+    if (rawList.length === 0) {
+      const err = new Error('Please select at least one bill file to upload.');
+      err.status = 400;
+      throw err;
+    }
+
+    const parsedBills = rawList.map(parseAndValidateBillPayload);
+    const isMock = !getDbStatus().isMySQL;
+    const savedBills = [];
+
+    if (isMock) {
+      if (!inMemoryStore.vendor_bills) inMemoryStore.vendor_bills = [];
+      for (const bill of parsedBills) {
+        const nextId = inMemoryStore.vendor_bills.length > 0
+          ? Math.max(...inMemoryStore.vendor_bills.map(b => Number(b.id))) + 1
+          : 1;
+        const row = {
+          id: nextId,
+          vendor_record_id: Number(vendorRecordId),
+          ...bill,
+          created_at: new Date().toISOString()
+        };
+        inMemoryStore.vendor_bills.push(row);
+        savedBills.push(normalizeBillMeta(row));
+      }
+      return savedBills;
+    }
+
+    for (const bill of parsedBills) {
+      const result = await query(
+        `INSERT INTO \`vendor_bills\` (
+          vendor_record_id, file_name, mime_type, file_size,
+          bill_date, bill_reference, notes, file_data
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          Number(vendorRecordId),
+          bill.file_name,
+          bill.mime_type,
+          bill.file_size,
+          bill.bill_date,
+          bill.bill_reference,
+          bill.notes,
+          bill.file_data
+        ]
+      );
+      const insertedRows = await query(
+        'SELECT id, vendor_record_id, file_name, mime_type, file_size, bill_date, bill_reference, notes, created_at FROM `vendor_bills` WHERE id = ? LIMIT 1',
+        [result.insertId]
+      );
+      if (insertedRows && insertedRows.length > 0) {
+        savedBills.push(normalizeBillMeta(insertedRows[0]));
+      }
+    }
+
+    return savedBills;
+  }
+
+  static async getBillFile(vendorRecordId, billId) {
+    await ensureReady();
+    const isMock = !getDbStatus().isMySQL;
+    if (isMock) {
+      const found = (inMemoryStore.vendor_bills || []).find(
+        b => Number(b.id) === Number(billId) && Number(b.vendor_record_id) === Number(vendorRecordId)
+      );
+      if (!found) return null;
+      const base64Data = Buffer.isBuffer(found.file_data)
+        ? found.file_data.toString('base64')
+        : String(found.file_data || '');
+      return {
+        ...normalizeBillMeta(found),
+        file_data: base64Data
+      };
+    }
+
+    const rows = await query(
+      'SELECT * FROM `vendor_bills` WHERE id = ? AND vendor_record_id = ? LIMIT 1',
+      [Number(billId), Number(vendorRecordId)]
+    );
+    if (!rows || rows.length === 0) return null;
+    const row = rows[0];
+    const base64Data = Buffer.isBuffer(row.file_data)
+      ? row.file_data.toString('base64')
+      : Buffer.from(row.file_data || '').toString('base64');
+
+    return {
+      ...normalizeBillMeta(row),
+      file_data: base64Data
+    };
+  }
+
+  static async deleteBill(vendorRecordId, billId) {
+    await ensureReady();
+    const isMock = !getDbStatus().isMySQL;
+    if (isMock) {
+      const before = (inMemoryStore.vendor_bills || []).length;
+      inMemoryStore.vendor_bills = (inMemoryStore.vendor_bills || []).filter(
+        b => !(Number(b.id) === Number(billId) && Number(b.vendor_record_id) === Number(vendorRecordId))
+      );
+      return inMemoryStore.vendor_bills.length < before;
+    }
+
+    const result = await query(
+      'DELETE FROM `vendor_bills` WHERE id = ? AND vendor_record_id = ?',
+      [Number(billId), Number(vendorRecordId)]
+    );
+    return (result?.affectedRows || 0) > 0;
+  }
+
   static async delete(id) {
     await ensureReady();
     const isMock = !getDbStatus().isMySQL;
     if (isMock) {
+      inMemoryStore.vendor_bills = (inMemoryStore.vendor_bills || []).filter(b => Number(b.vendor_record_id) !== Number(id));
       inMemoryStore.vendor_payment_records = (inMemoryStore.vendor_payment_records || []).filter(r => Number(r.id) !== Number(id));
       return true;
     }
+    await query('DELETE FROM `vendor_bills` WHERE vendor_record_id = ?', [Number(id)]);
     await query('DELETE FROM `vendor_payment_records` WHERE id = ?', [Number(id)]);
     return true;
   }

@@ -62,13 +62,13 @@ app.use(cors({
 // Explicit preflight handler for all routes
 app.options(/(.*)/, cors());
 app.use(express.json({
-  limit: '10mb',
+  limit: '25mb',
   verify: (req, res, buf) => {
     // Preserve raw buffer for webhook signature verification
     req.rawBody = buf;
   }
 }));
-app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+app.use(express.urlencoded({ extended: true, limit: '25mb' }));
 
 // Attach HTTP request logger (Morgan -> Winston)
 app.use(requestLogger);

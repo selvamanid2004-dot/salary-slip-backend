@@ -623,6 +623,23 @@ async function ensureVendorTables() {
 
     vendorRecordTableChecked = true;
     logger.info('[MySQL] Verified enhanced vendor_payment_records table.');
+
+    // 9. Persistent Vendor Uploaded Bills Table
+    await query(`CREATE TABLE IF NOT EXISTS \`vendor_bills\` (
+      \`id\` INT AUTO_INCREMENT PRIMARY KEY,
+      \`vendor_record_id\` INT NOT NULL,
+      \`file_name\` VARCHAR(255) NOT NULL,
+      \`mime_type\` VARCHAR(100) NOT NULL,
+      \`file_size\` INT NOT NULL DEFAULT 0,
+      \`bill_date\` VARCHAR(20) NOT NULL DEFAULT '',
+      \`bill_reference\` VARCHAR(120) NOT NULL DEFAULT '',
+      \`notes\` TEXT DEFAULT NULL,
+      \`file_data\` LONGBLOB NOT NULL,
+      \`created_at\` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      INDEX \`idx_vb_vendor_record\` (\`vendor_record_id\`),
+      INDEX \`idx_vb_bill_date\` (\`bill_date\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    logger.info('[MySQL] Verified vendor_bills table.');
   } catch (err) {
     logger.warn(`[MySQL] ensureVendorTables check failed: ${err.message}`);
   }
@@ -834,6 +851,7 @@ async function _runInitializeDatabase() {
     inMemoryStore.admin_auth = [JSON.parse(JSON.stringify(seedAdmin))];
     inMemoryStore.invoices = [];
     inMemoryStore.vendor_payment_records = [];
+    inMemoryStore.vendor_bills = [];
     inMemorySeeded = true;
   }
 
@@ -908,12 +926,13 @@ async function _runInitializeDatabase() {
       } else {
         invoiceRoundOffColChecked = true;
       }
-      if (!(await isMetaSet('vendor_record_table_v1')) || !(await isMetaSet('vendor_record_enhanced_v1'))) {
+      if (!(await isMetaSet('vendor_record_table_v1')) || !(await isMetaSet('vendor_record_enhanced_v1')) || !(await isMetaSet('vendor_bills_table_v1'))) {
         vendorRecordTableChecked = false;
         await ensureVendorTables();
         if (vendorRecordTableChecked) {
           await setMeta('vendor_record_table_v1', 'true');
           await setMeta('vendor_record_enhanced_v1', 'true');
+          await setMeta('vendor_bills_table_v1', 'true');
         }
       } else {
         vendorRecordTableChecked = true;

@@ -271,3 +271,19 @@ CREATE TABLE IF NOT EXISTS `vendor_payment_records` (
   INDEX `idx_vpr_tx_date` (`transaction_date`),
   INDEX `idx_vpr_status` (`payment_status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 9. Vendor Uploaded Bills & Invoices Table (Persistent Binary Storage)
+CREATE TABLE IF NOT EXISTS `vendor_bills` (
+  `id` INT AUTO_INCREMENT PRIMARY KEY,
+  `vendor_record_id` INT NOT NULL,
+  `file_name` VARCHAR(255) NOT NULL,
+  `mime_type` VARCHAR(100) NOT NULL,
+  `file_size` INT NOT NULL DEFAULT 0,
+  `bill_date` VARCHAR(20) NOT NULL DEFAULT '',
+  `bill_reference` VARCHAR(120) NOT NULL DEFAULT '',
+  `notes` TEXT DEFAULT NULL,
+  `file_data` LONGBLOB NOT NULL,
+  `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX `idx_vb_vendor_record` (`vendor_record_id`),
+  INDEX `idx_vb_bill_date` (`bill_date`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

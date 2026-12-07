@@ -117,6 +117,72 @@ class VendorController {
     }
   }
 
+  static async listBills(req, res, next) {
+    try {
+      const record = await VendorRecordModel.getById(req.params.id);
+      if (!record) {
+        return res.status(404).json({ success: false, message: 'Vendor payment record not found' });
+      }
+      const bills = await VendorRecordModel.getBills(req.params.id);
+      res.json({ success: true, count: bills.length, data: bills });
+    } catch (err) {
+      logger.error(`[VendorController] listBills error: ${err.message}`);
+      next(err);
+    }
+  }
+
+  static async uploadBills(req, res, next) {
+    try {
+      const payload = Array.isArray(req.body?.bills) ? req.body.bills : req.body;
+      const saved = await VendorRecordModel.addBills(req.params.id, payload);
+      if (!saved) {
+        return res.status(404).json({ success: false, message: 'Vendor payment record not found' });
+      }
+      logger.info(`[VendorController] Uploaded ${saved.length} bill(s) for vendor record #${req.params.id}`);
+      res.status(201).json({
+        success: true,
+        message: `${saved.length} vendor bill${saved.length === 1 ? '' : 's'} uploaded successfully.`,
+        data: saved
+      });
+    } catch (err) {
+      if (err.status === 400) {
+        return res.status(400).json({ success: false, message: err.message });
+      }
+      logger.error(`[VendorController] uploadBills error: ${err.message}`);
+      next(err);
+    }
+  }
+
+  static async getBillFile(req, res, next) {
+    try {
+      const bill = await VendorRecordModel.getBillFile(req.params.id, req.params.billId);
+      if (!bill) {
+        return res.status(404).json({ success: false, message: 'Uploaded vendor bill not found' });
+      }
+      res.json({ success: true, data: bill });
+    } catch (err) {
+      logger.error(`[VendorController] getBillFile error: ${err.message}`);
+      next(err);
+    }
+  }
+
+  static async deleteBill(req, res, next) {
+    try {
+      const deleted = await VendorRecordModel.deleteBill(req.params.id, req.params.billId);
+      if (!deleted) {
+        return res.status(404).json({ success: false, message: 'Uploaded vendor bill not found' });
+      }
+      logger.info(`[VendorController] Deleted bill #${req.params.billId} from vendor record #${req.params.id}`);
+      res.json({
+        success: true,
+        message: 'Uploaded vendor bill deleted successfully.'
+      });
+    } catch (err) {
+      logger.error(`[VendorController] deleteBill error: ${err.message}`);
+      next(err);
+    }
+  }
+
   static async remove(req, res, next) {
     try {
       const existing = await VendorRecordModel.getById(req.params.id);
