@@ -65,8 +65,7 @@ function generateInvoiceHtml(invoice, company) {
   const productItems = items.filter(it => it.item_type === 'product');
   const hasServices = serviceItems.length > 0;
   const hasProducts = productItems.length > 0;
-  const uniqueServiceSacs = [...new Set(serviceItems.map(it => it.sac_code).filter(Boolean))];
-  const summaryServiceSac = uniqueServiceSacs.length > 0 ? uniqueServiceSacs.join(', ') : '9983 (IT Services)';
+  const showServiceSacCol = isGst || serviceItems.some(it => Boolean(it.sac_code));
   const formattedClientName = formatCustomerNameWithMr(invoice.client_name);
   const billingSectionTitle = hasServices && hasProducts
     ? 'Services & Products Billing'
@@ -99,9 +98,9 @@ function generateInvoiceHtml(invoice, company) {
           <thead>
             <tr>
               <th style="width: 6%;" class="text-center">#</th>
-              <th style="width: ${isGst ? '46%' : '56%'};">Service Description</th>
-              ${isGst ? `<th style="width: 12%;" class="text-center">SAC Code</th>` : ''}
-              <th style="width: ${isGst ? '18%' : '20%'};" class="text-center">QNT / Tenure</th>
+              <th style="width: ${showServiceSacCol ? '46%' : '56%'};">Service Description</th>
+              ${showServiceSacCol ? `<th style="width: 12%; font-family: 'Times New Roman', Times, serif;" class="text-center">SAC Code</th>` : ''}
+              <th style="width: ${showServiceSacCol ? '18%' : '20%'};" class="text-center">QNT / Tenure</th>
               <th style="width: 18%;" class="text-right">Amount</th>
             </tr>
           </thead>
@@ -110,12 +109,10 @@ function generateInvoiceHtml(invoice, company) {
               <tr>
                 <td class="text-center" style="color: #4b5563;">${idx + 1}</td>
                 <td>
-                  <div class="service-name">
-                    ${escapeHtml(item.service_title || item.title)}${item.sac_code ? ` <span class="sac-badge" style="margin-left: 6px; font-size: 10px;">SAC: ${escapeHtml(item.sac_code)}</span>` : ''}
-                  </div>
+                  <div class="service-name">${escapeHtml(item.service_title || item.title)}</div>
                   ${item.description ? `<div class="service-desc">${escapeHtml(item.description)}</div>` : ''}
                 </td>
-                ${isGst ? `<td class="text-center"><span class="sac-badge">${escapeHtml(item.sac_code || '—')}</span></td>` : ''}
+                ${showServiceSacCol ? `<td class="text-center" style="font-family: 'Times New Roman', Times, serif;"><span class="sac-badge">${escapeHtml(item.sac_code || '—')}</span></td>` : ''}
                 <td class="text-center">${escapeHtml(formatServiceMetric(item))}</td>
                 <td class="text-right" style="font-weight: 800; color: #111827;">${formatCurrency(item.amount ?? item.rate ?? 0, currencySymbol)}</td>
               </tr>
@@ -131,8 +128,7 @@ function generateInvoiceHtml(invoice, company) {
         <thead>
           <tr>
             <th style="width: 6%;" class="text-center">#</th>
-            <th style="width: ${isGst ? '48%' : '58%'};">Product Description</th>
-            ${isGst ? `<th style="width: 12%;" class="text-center">HSN / SAC Code</th>` : ''}
+            <th style="width: 58%;">Product Description</th>
             <th style="width: 10%;" class="text-center">Qty</th>
             <th style="width: 12%;" class="text-right">Price</th>
             <th style="width: 14%;" class="text-right">Total</th>
@@ -154,7 +150,6 @@ function generateInvoiceHtml(invoice, company) {
                 <div class="service-name">${escapeHtml(item.service_title || item.product_name || item.title)}</div>
                 ${item.description ? `<div class="service-desc">${escapeHtml(item.description)}</div>` : ''}
               </td>
-              ${isGst ? `<td class="text-center"><span class="sac-badge">${escapeHtml(item.sac_code || '—')}</span></td>` : ''}
               <td class="text-center">${pQty}</td>
               <td class="text-right">${formatCurrency(pRate, currencySymbol)}</td>
               <td class="text-right" style="font-weight: 700; color: #111827;">${formatCurrency(pAmount, currencySymbol)}</td>
@@ -483,6 +478,7 @@ function generateInvoiceHtml(invoice, company) {
     }
     .sac-badge {
       display: inline-block;
+      font-family: 'Times New Roman', Times, serif;
       font-size: 12px;
       font-weight: 800;
       background: #f1f5f9;
@@ -764,7 +760,7 @@ function generateInvoiceHtml(invoice, company) {
               ? `<div><strong>Category:</strong> IT Services & Products</div>`
               : hasProducts
                 ? `<div><strong>Category:</strong> Product Supply</div>`
-                : `<div><strong>SAC Code:</strong> ${escapeHtml(summaryServiceSac)}</div>`) : ''}
+                : `<div><strong>Category:</strong> IT Services</div>`) : ''}
             ${cleanedNotes ? `<div style="margin-top: 8px; font-style: italic; color: #4b5563; border-top: 1px dashed #d1d5db; padding-top: 6px;">"${escapeHtml(cleanedNotes)}"</div>` : ''}
           </div>
         </td>
