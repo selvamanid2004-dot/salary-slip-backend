@@ -359,6 +359,7 @@ function adjustItemsForTargetGrandTotal(baseItems, targetGrandTotal, billType, t
     if (currentSum > 0) {
       const ratio = targetSubtotal / currentSum;
       workingItems = workingItems.map((it) => {
+        if (round2(it.amount) <= 0) return it;
         const scaledAmt = round2(it.amount * ratio);
         if (it.item_type === 'service') {
           return { ...it, rate: scaledAmt, amount: scaledAmt };
@@ -368,19 +369,34 @@ function adjustItemsForTargetGrandTotal(baseItems, targetGrandTotal, billType, t
         return { ...it, qty, rate: newRate, amount: round2(qty * newRate) };
       });
     } else {
-      const first = workingItems[0];
-      if (first.item_type === 'service') {
-        workingItems[0] = { ...first, rate: targetSubtotal, amount: targetSubtotal };
-      } else {
-        const qty = first.qty > 0 ? first.qty : 1;
-        const newRate = round2(targetSubtotal / qty);
-        workingItems[0] = { ...first, qty, rate: newRate, amount: round2(qty * newRate) };
-      }
+      // Distribute across all active items proportionally by quantity/unit weight
+      const activeIndices = workingItems
+        .map((it, idx) => ({ it, idx }))
+        .filter(({ it }) => it.service_title && String(it.service_title).trim() !== '');
+      const targets = activeIndices.length > 0
+        ? activeIndices
+        : workingItems.map((it, idx) => ({ it, idx }));
+
+      const totalWeight = round2(
+        targets.reduce((sum, { it }) => sum + (it.item_type === 'product' ? (it.qty > 0 ? it.qty : 1) : 1), 0)
+      ) || 1;
+      const unitValue = targetSubtotal / totalWeight;
+
+      targets.forEach(({ it, idx }) => {
+        if (it.item_type === 'service') {
+          const amt = round2(unitValue);
+          workingItems[idx] = { ...it, rate: amt, amount: amt };
+        } else {
+          const qty = it.qty > 0 ? it.qty : 1;
+          const newRate = round2(unitValue);
+          workingItems[idx] = { ...it, qty, rate: newRate, amount: round2(qty * newRate) };
+        }
+      });
     }
 
-    // Absorb 1-2 cent scaling residuals cleanly into last service or unit=1 product item
+    // Absorb 1-2 cent scaling residuals cleanly into a flexible item while keeping qty untouched
     const actualSub = round2(workingItems.reduce((s, it) => s + round2(it.amount), 0));
-    const subDiff = round2(targetSubtotal - actualSub);
+    let subDiff = round2(targetSubtotal - actualSub);
     if (subDiff !== 0) {
       for (let i = workingItems.length - 1; i >= 0; i -= 1) {
         const it = workingItems[i];
@@ -388,7 +404,24 @@ function adjustItemsForTargetGrandTotal(baseItems, targetGrandTotal, billType, t
           const adjusted = round2(it.amount + subDiff);
           if (adjusted >= 0) {
             workingItems[i] = { ...it, rate: adjusted, amount: adjusted };
+            subDiff = 0;
             break;
+          }
+        }
+      }
+      if (subDiff !== 0) {
+        for (let i = workingItems.length - 1; i >= 0; i -= 1) {
+          const it = workingItems[i];
+          const qty = it.qty > 0 ? it.qty : 1;
+          const stepSteps = Math.round(subDiff / (0.01 * qty));
+          if (stepSteps !== 0) {
+            const newRate = round2(it.rate + stepSteps * 0.01);
+            if (newRate >= 0) {
+              const newAmt = round2(qty * newRate);
+              subDiff = round2(subDiff - (newAmt - it.amount));
+              workingItems[i] = { ...it, rate: newRate, amount: newAmt };
+              if (Math.abs(subDiff) < 0.01) break;
+            }
           }
         }
       }
