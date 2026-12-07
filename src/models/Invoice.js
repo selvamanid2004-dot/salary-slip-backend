@@ -6,7 +6,12 @@
 
 const { query, withTransaction, inMemoryStore, getDbStatus } = require('../config/database');
 const CompanyModel = require('./Company');
-const { calculateInvoiceFinancials, normalizeAdditionalCharges } = require('../services/billingCalculator');
+const {
+  calculateInvoiceFinancials,
+  normalizeAdditionalCharges,
+  formatCustomerNameWithMr,
+  resolveServiceSacCode
+} = require('../services/billingCalculator');
 
 function getIndianFinancialYear(dateInput = new Date()) {
   const d = dateInput ? new Date(dateInput) : new Date();
@@ -62,6 +67,13 @@ function normalizeRetrievedDocument(doc) {
   const { tenure_type, tenure_details } = normalizeTenureData(doc.tenure_type, doc.tenure_details);
   doc.tenure_type = tenure_type;
   doc.tenure_details = tenure_details;
+  doc.client_name = formatCustomerNameWithMr(doc.client_name);
+  if (Array.isArray(doc.items)) {
+    doc.items = doc.items.map(it => ({
+      ...it,
+      sac_code: resolveServiceSacCode(it)
+    }));
+  }
   const normalizedExtra = normalizeAdditionalCharges(doc.additional_charges_details, doc.additional_charges);
   doc.additional_charges = normalizedExtra.additional_charges;
   doc.additional_charges_details = normalizedExtra.additional_charges_details;
@@ -338,7 +350,7 @@ class InvoiceModel {
       issue_date: data.issue_date || new Date().toISOString().split('T')[0],
       due_date: null,
       status: data.status || (docType === 'quotation' ? 'draft' : 'unpaid'),
-      client_name: (data.client_name || '').trim(),
+      client_name: formatCustomerNameWithMr(data.client_name),
       client_company: (data.client_company || '').trim(),
       client_email: (data.client_email || '').trim(),
       client_phone: (data.client_phone || '').trim(),
@@ -501,6 +513,7 @@ class InvoiceModel {
     const targetDocNumber = String(merged.doc_number || existing.doc_number || '').trim() || existing.doc_number;
     merged.doc_type = targetDocType;
     merged.doc_number = targetDocNumber;
+    merged.client_name = formatCustomerNameWithMr(merged.client_name);
     merged.company_stamp = data.company_stamp !== undefined
       ? data.company_stamp
       : (company?.stamp_url !== undefined ? company.stamp_url : (existing.company_stamp || ''));

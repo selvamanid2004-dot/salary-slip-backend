@@ -6,7 +6,7 @@
  */
 
 const { formatCurrency } = require('../utils/currencyFormatter');
-const { normalizeAdditionalCharges } = require('./billingCalculator');
+const { normalizeAdditionalCharges, formatCustomerNameWithMr, resolveServiceSacCode } = require('./billingCalculator');
 
 function escapeHtml(str) {
   if (str === null || str === undefined) return '';
@@ -58,10 +58,16 @@ function generateInvoiceHtml(invoice, company) {
     }
   }
 
-  const serviceItems = items.filter(it => it.item_type !== 'product');
+  const serviceItems = items.filter(it => it.item_type !== 'product').map(it => ({
+    ...it,
+    sac_code: resolveServiceSacCode({ ...it, item_type: 'service' })
+  }));
   const productItems = items.filter(it => it.item_type === 'product');
   const hasServices = serviceItems.length > 0;
   const hasProducts = productItems.length > 0;
+  const uniqueServiceSacs = [...new Set(serviceItems.map(it => it.sac_code).filter(Boolean))];
+  const summaryServiceSac = uniqueServiceSacs.length > 0 ? uniqueServiceSacs.join(', ') : '9983 (IT Services)';
+  const formattedClientName = formatCustomerNameWithMr(invoice.client_name);
   const billingSectionTitle = hasServices && hasProducts
     ? 'Services & Products Billing'
     : (hasProducts ? 'Products Billing' : 'IT Services Billing');
@@ -104,7 +110,9 @@ function generateInvoiceHtml(invoice, company) {
               <tr>
                 <td class="text-center" style="color: #4b5563;">${idx + 1}</td>
                 <td>
-                  <div class="service-name">${escapeHtml(item.service_title || item.title)}</div>
+                  <div class="service-name">
+                    ${escapeHtml(item.service_title || item.title)}${item.sac_code ? ` <span class="sac-badge" style="margin-left: 6px; font-size: 10px;">SAC: ${escapeHtml(item.sac_code)}</span>` : ''}
+                  </div>
                   ${item.description ? `<div class="service-desc">${escapeHtml(item.description)}</div>` : ''}
                 </td>
                 ${isGst ? `<td class="text-center"><span class="sac-badge">${escapeHtml(item.sac_code || '—')}</span></td>` : ''}
@@ -735,7 +743,7 @@ function generateInvoiceHtml(invoice, company) {
       <tr>
         <td class="bill-to-box">
           <div class="section-label">Bill To / Client Details</div>
-          <div class="client-title">${escapeHtml(invoice.client_name)}</div>
+          <div class="client-title">${escapeHtml(formattedClientName)}</div>
           ${invoice.client_company ? `<div class="client-company">${escapeHtml(invoice.client_company)}</div>` : ''}
           <div class="client-detail-text">
             ${invoice.client_address ? `<div>${escapeHtml(invoice.client_address)}</div>` : ''}
@@ -756,7 +764,7 @@ function generateInvoiceHtml(invoice, company) {
               ? `<div><strong>Category:</strong> IT Services & Products</div>`
               : hasProducts
                 ? `<div><strong>Category:</strong> Product Supply</div>`
-                : `<div><strong>SAC Code:</strong> 9983 (IT Services)</div>`) : ''}
+                : `<div><strong>SAC Code:</strong> ${escapeHtml(summaryServiceSac)}</div>`) : ''}
             ${cleanedNotes ? `<div style="margin-top: 8px; font-style: italic; color: #4b5563; border-top: 1px dashed #d1d5db; padding-top: 6px;">"${escapeHtml(cleanedNotes)}"</div>` : ''}
           </div>
         </td>

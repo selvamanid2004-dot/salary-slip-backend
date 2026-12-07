@@ -193,14 +193,51 @@ function round2(num) {
   return Math.round((Number(num) || 0) * 100) / 100;
 }
 
+function formatCustomerNameWithMr(rawName) {
+  const str = String(rawName || '').trim();
+  if (!str) return '';
+  let cleaned = str.replace(/^(?:mr\.?\s*)+/i, '').trim();
+  if (!cleaned) return str;
+  cleaned = cleaned.replace(/\.([A-Za-z]{2,})/g, '. $1').replace(/\s+/g, ' ').trim();
+
+  const formattedWords = cleaned.split(' ').map((word) => {
+    const parts = word.split('.');
+    return parts.map((seg) => {
+      if (!seg) return '';
+      if (seg.length === 1) return seg.toUpperCase();
+      return seg.charAt(0).toUpperCase() + seg.slice(1).toLowerCase();
+    }).join('.');
+  });
+
+  return `MR. ${formattedWords.join(' ')}`;
+}
+
+function resolveServiceSacCode(item) {
+  const itemType = String(item?.item_type || '').trim().toLowerCase() === 'product' ? 'product' : 'service';
+  const currentSac = item?.sac_code !== undefined && item?.sac_code !== null && String(item.sac_code).trim() !== ''
+    ? String(item.sac_code).trim()
+    : '';
+  if (itemType === 'product') return currentSac;
+
+  const title = String(item?.service_title || item?.title || item?.product_name || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+  if (/web\s*site|web\s*dev|website\s*devel/.test(title)) {
+    return '998314';
+  }
+  if (/d[ia]?g[ia]?t[ae]?l\s*m[ae]rk[ae]t|didital\s*market|dgital\s*market|social\s*media/.test(title)) {
+    return '998313';
+  }
+  return currentSac;
+}
+
 function normalizeLineItemsForCalc(rawItems) {
   let subtotal = 0;
   const items = rawItems.map((item, index) => {
     const itemType = String(item.item_type || '').trim().toLowerCase() === 'product' ? 'product' : 'service';
     const defaultTitle = itemType === 'product' ? 'Product' : 'IT Service';
-    const sacCode = item.sac_code !== undefined && item.sac_code !== null && String(item.sac_code).trim() !== ''
-      ? String(item.sac_code).trim()
-      : '';
+    const sacCode = resolveServiceSacCode({ ...item, item_type: itemType });
 
     if (itemType === 'service') {
       const metricType = item.metric_type === 'tenure' ? 'tenure' : 'qnt';
@@ -518,6 +555,8 @@ module.exports = {
   IT_SERVICES_CATALOG,
   PRODUCTS_CATALOG,
   normalizeAdditionalCharges,
-  calculateInvoiceFinancials
+  calculateInvoiceFinancials,
+  formatCustomerNameWithMr,
+  resolveServiceSacCode
 };
 
