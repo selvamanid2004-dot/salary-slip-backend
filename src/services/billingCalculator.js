@@ -189,16 +189,11 @@ function normalizeAdditionalCharges(rawDetails, rawTotal) {
   return { additional_charges: total, additional_charges_details: details };
 }
 
-/**
- * Calculates all totals, taxes, and amounts in words for an invoice or quotation
- * @param {Object} data 
- * @returns {Object} Calculated financials
- */
-function calculateInvoiceFinancials(data) {
-  const billType = data.bill_type === 'non_gst' ? 'non_gst' : 'gst';
-  const rawItems = Array.isArray(data.items) ? data.items : [];
+function round2(num) {
+  return Math.round((Number(num) || 0) * 100) / 100;
+}
 
-  // Normalize items (services keep manual amount without qty/tenure multiplication; products use qty * rate)
+function normalizeLineItemsForCalc(rawItems) {
   let subtotal = 0;
   const items = rawItems.map((item, index) => {
     const itemType = String(item.item_type || '').trim().toLowerCase() === 'product' ? 'product' : 'service';
@@ -216,7 +211,7 @@ function calculateInvoiceFinancials(data) {
       const rawAmount = item.rate !== undefined && item.rate !== ''
         ? item.rate
         : (item.charge !== undefined && item.charge !== '' ? item.charge : (item.amount ?? 0));
-      const manualAmount = Math.round(Math.max(0, parseNum(rawAmount, 0)) * 100) / 100;
+      const manualAmount = round2(Math.max(0, parseNum(rawAmount, 0)));
       subtotal += manualAmount;
 
       return {
@@ -238,7 +233,7 @@ function calculateInvoiceFinancials(data) {
       ? Math.max(0, parseNum(item.qty, 0))
       : 1;
     const rate = Math.max(0, parseNum(item.rate !== undefined && item.rate !== '' ? item.rate : (item.charge ?? 0), 0));
-    const amount = Math.round((qty * rate) * 100) / 100;
+    const amount = round2(qty * rate);
     subtotal += amount;
 
     return {
@@ -254,70 +249,212 @@ function calculateInvoiceFinancials(data) {
     };
   });
 
-  subtotal = Math.round(subtotal * 100) / 100;
+  return { items, subtotal: round2(subtotal) };
+}
+
+function resolveTaxRates(data, billType) {
+  if (billType !== 'gst') {
+    return { taxType: 'none', gstRate: 0, cgstRate: 0, sgstRate: 0 };
+  }
+  const requestedTaxType = data.tax_type;
+  const hasExplicitCgst =
+    data.cgst_rate !== undefined && data.cgst_rate !== null && String(data.cgst_rate).trim() !== '' && !Number.isNaN(parseNum(data.cgst_rate, NaN));
+  const hasExplicitSgst =
+    data.sgst_rate !== undefined && data.sgst_rate !== null && String(data.sgst_rate).trim() !== '' && !Number.isNaN(parseNum(data.sgst_rate, NaN));
+  const hasExplicitIgst =
+    data.igst_rate !== undefined && data.igst_rate !== null && String(data.igst_rate).trim() !== '' && !Number.isNaN(parseNum(data.igst_rate, NaN));
+  const parsedGstRate = parseNum(data.gst_rate, NaN);
+  const hasGstRate =
+    data.gst_rate !== undefined && data.gst_rate !== null && String(data.gst_rate).trim() !== '' && !Number.isNaN(parsedGstRate);
+
+  if (requestedTaxType === 'igst') {
+    const igst = round2(hasExplicitIgst ? Math.max(0, parseNum(data.igst_rate, 0)) : (hasGstRate ? Math.max(0, parsedGstRate) : 0));
+    return { taxType: 'igst', gstRate: igst, cgstRate: 0, sgstRate: 0 };
+  }
+  const fallbackTotal = hasGstRate ? Math.max(0, parsedGstRate) : 0;
+  const cgstRate = round2(hasExplicitCgst ? Math.max(0, parseNum(data.cgst_rate, 0)) : fallbackTotal / 2);
+  const sgstRate = round2(hasExplicitSgst ? Math.max(0, parseNum(data.sgst_rate, 0)) : fallbackTotal / 2);
+  return { taxType: 'cgst_sgst', gstRate: round2(cgstRate + sgstRate), cgstRate, sgstRate };
+}
+
+function computeTaxesFromTaxable(taxableAmount, billType, taxRates) {
+  if (billType !== 'gst' || taxableAmount <= 0) {
+    return { cgstAmount: 0, sgstAmount: 0, igstAmount: 0, totalTax: 0 };
+  }
+  if (taxRates.taxType === 'igst') {
+    const igstAmount = round2((taxableAmount * taxRates.gstRate) / 100);
+    return { cgstAmount: 0, sgstAmount: 0, igstAmount, totalTax: igstAmount };
+  }
+  const cgstAmount = round2((taxableAmount * taxRates.cgstRate) / 100);
+  const sgstAmount = round2((taxableAmount * taxRates.sgstRate) / 100);
+  return { cgstAmount, sgstAmount, igstAmount: 0, totalTax: round2(cgstAmount + sgstAmount) };
+}
+
+/**
+ * Adjusts item prices and round-off inversely so the final grand total
+ * matches a manually specified target Grand Total for GST or Non-GST documents.
+ */
+function adjustItemsForTargetGrandTotal(baseItems, targetGrandTotal, billType, taxRates, data, additionalCharges) {
+  const goal = round2(Math.max(0, parseNum(targetGrandTotal, 0)));
+  const netNeeded = round2(Math.max(0, goal - additionalCharges));
+  const totalPct = billType === 'gst' ? taxRates.gstRate : 0;
+
+  // Solve for best taxable amount within +-0.05 neighborhood to avoid avoidable round-off
+  const idealTaxable = totalPct > 0 ? netNeeded / (1 + totalPct / 100) : netNeeded;
+  const baseTaxable = round2(idealTaxable);
+  let bestTaxable = Math.max(0, baseTaxable);
+  let smallestGap = Infinity;
+
+  for (let delta = -0.05; delta <= 0.0501; delta += 0.01) {
+    const cand = round2(Math.max(0, baseTaxable + delta));
+    const tx = computeTaxesFromTaxable(cand, billType, taxRates);
+    const gap = Math.abs(round2(cand + tx.totalTax) - netNeeded);
+    if (gap < smallestGap - 1e-6 || (Math.abs(gap - smallestGap) <= 1e-6 && Math.abs(cand - idealTaxable) < Math.abs(bestTaxable - idealTaxable))) {
+      smallestGap = gap;
+      bestTaxable = cand;
+    }
+  }
+
+  // Invert discount
+  const discountRate = Math.max(0, parseNum(data.discount_rate, 0));
+  const flatDiscount = Math.max(0, parseNum(data.discount_amount, 0));
+  let targetSubtotal = bestTaxable;
+  if (bestTaxable > 0) {
+    if (discountRate > 0 && discountRate < 100) {
+      const idealSub = round2(bestTaxable / (1 - discountRate / 100));
+      let matchedSub = idealSub;
+      for (let d = -0.03; d <= 0.0301; d += 0.01) {
+        const candSub = round2(Math.max(0, idealSub + d));
+        const disc = round2((candSub * discountRate) / 100);
+        if (round2(candSub - disc) === bestTaxable) {
+          matchedSub = candSub;
+          break;
+        }
+      }
+      targetSubtotal = matchedSub;
+    } else if (discountRate === 0 && flatDiscount > 0) {
+      targetSubtotal = round2(bestTaxable + flatDiscount);
+    }
+  } else if (discountRate === 0 && flatDiscount === 0) {
+    targetSubtotal = 0;
+  }
+
+  let workingItems = baseItems.map(it => ({ ...it }));
+  if (workingItems.length === 0) {
+    workingItems = [{
+      id: 1,
+      item_type: 'service',
+      service_title: 'IT Services',
+      description: '',
+      sac_code: '',
+      metric_type: 'qnt',
+      qty: '',
+      tenure: '',
+      unit: 'Service',
+      rate: targetSubtotal,
+      amount: targetSubtotal
+    }];
+  } else {
+    const currentSum = round2(workingItems.reduce((s, it) => s + round2(it.amount), 0));
+    if (currentSum > 0) {
+      const ratio = targetSubtotal / currentSum;
+      workingItems = workingItems.map((it) => {
+        const scaledAmt = round2(it.amount * ratio);
+        if (it.item_type === 'service') {
+          return { ...it, rate: scaledAmt, amount: scaledAmt };
+        }
+        const qty = it.qty > 0 ? it.qty : 1;
+        const newRate = round2(scaledAmt / qty);
+        return { ...it, qty, rate: newRate, amount: round2(qty * newRate) };
+      });
+    } else {
+      const first = workingItems[0];
+      if (first.item_type === 'service') {
+        workingItems[0] = { ...first, rate: targetSubtotal, amount: targetSubtotal };
+      } else {
+        const qty = first.qty > 0 ? first.qty : 1;
+        const newRate = round2(targetSubtotal / qty);
+        workingItems[0] = { ...first, qty, rate: newRate, amount: round2(qty * newRate) };
+      }
+    }
+
+    // Absorb 1-2 cent scaling residuals cleanly into last service or unit=1 product item
+    const actualSub = round2(workingItems.reduce((s, it) => s + round2(it.amount), 0));
+    const subDiff = round2(targetSubtotal - actualSub);
+    if (subDiff !== 0) {
+      for (let i = workingItems.length - 1; i >= 0; i -= 1) {
+        const it = workingItems[i];
+        if (it.item_type === 'service' || it.qty === 1) {
+          const adjusted = round2(it.amount + subDiff);
+          if (adjusted >= 0) {
+            workingItems[i] = { ...it, rate: adjusted, amount: adjusted };
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  return workingItems;
+}
+
+/**
+ * Calculates all totals, taxes, and amounts in words for an invoice or quotation
+ * @param {Object} data 
+ * @returns {Object} Calculated financials
+ */
+function calculateInvoiceFinancials(data) {
+  const billType = data.bill_type === 'non_gst' ? 'non_gst' : 'gst';
+  const rawItems = Array.isArray(data.items) ? data.items : [];
+  const { additional_charges: additionalCharges, additional_charges_details: additionalChargesDetails } =
+    normalizeAdditionalCharges(data.additional_charges_details, data.additional_charges);
+  const taxRates = resolveTaxRates(data, billType);
+
+  let normalized = normalizeLineItemsForCalc(rawItems);
+  const lockGrandTotal = Boolean(data.lock_grand_total) &&
+    data.target_grand_total !== undefined &&
+    data.target_grand_total !== null &&
+    String(data.target_grand_total).trim() !== '';
+
+  if (lockGrandTotal) {
+    const adjustedItems = adjustItemsForTargetGrandTotal(
+      normalized.items,
+      data.target_grand_total,
+      billType,
+      taxRates,
+      data,
+      additionalCharges
+    );
+    normalized = normalizeLineItemsForCalc(adjustedItems);
+  }
+
+  const items = normalized.items;
+  const subtotal = normalized.subtotal;
 
   // Discount calculation
   let discountAmount = 0;
   const discountRate = Math.max(0, parseNum(data.discount_rate, 0));
   if (discountRate > 0) {
-    discountAmount = Math.round(((subtotal * discountRate) / 100) * 100) / 100;
+    discountAmount = round2((subtotal * discountRate) / 100);
+    discountAmount = Math.min(subtotal, discountAmount);
   } else if (parseNum(data.discount_amount, 0) > 0) {
-    discountAmount = Math.min(subtotal, parseNum(data.discount_amount, 0));
+    discountAmount = Math.min(subtotal, round2(parseNum(data.discount_amount, 0)));
   }
 
-  const taxableAmount = Math.max(0, subtotal - discountAmount);
+  const taxableAmount = round2(Math.max(0, subtotal - discountAmount));
 
-  // Tax calculation (supports independent editable CGST %, SGST %, or IGST %)
-  let taxType = 'none';
-  let gstRate = 0;
-  let cgstRate = 0;
-  let sgstRate = 0;
-  let cgstAmount = 0;
-  let sgstAmount = 0;
-  let igstAmount = 0;
-  let totalTax = 0;
+  const { cgstAmount, sgstAmount, igstAmount, totalTax } = computeTaxesFromTaxable(taxableAmount, billType, taxRates);
 
-  if (billType === 'gst') {
-    const requestedTaxType = data.tax_type;
-    const hasExplicitCgst =
-      data.cgst_rate !== undefined && data.cgst_rate !== null && String(data.cgst_rate).trim() !== '' && !Number.isNaN(parseNum(data.cgst_rate, NaN));
-    const hasExplicitSgst =
-      data.sgst_rate !== undefined && data.sgst_rate !== null && String(data.sgst_rate).trim() !== '' && !Number.isNaN(parseNum(data.sgst_rate, NaN));
-    const hasExplicitIgst =
-      data.igst_rate !== undefined && data.igst_rate !== null && String(data.igst_rate).trim() !== '' && !Number.isNaN(parseNum(data.igst_rate, NaN));
-    const parsedGstRate = parseNum(data.gst_rate, NaN);
-    const hasGstRate =
-      data.gst_rate !== undefined && data.gst_rate !== null && String(data.gst_rate).trim() !== '' && !Number.isNaN(parsedGstRate);
-
-    if (requestedTaxType === 'igst') {
-      taxType = 'igst';
-      gstRate = hasExplicitIgst
-        ? Math.max(0, parseNum(data.igst_rate, 0))
-        : (hasGstRate ? Math.max(0, parsedGstRate) : 0);
-      gstRate = Math.round(gstRate * 100) / 100;
-      igstAmount = Math.round(((taxableAmount * gstRate) / 100) * 100) / 100;
-      totalTax = igstAmount;
-    } else {
-      taxType = 'cgst_sgst';
-      const fallbackTotal = hasGstRate ? Math.max(0, parsedGstRate) : 0;
-      cgstRate = hasExplicitCgst ? Math.max(0, parseNum(data.cgst_rate, 0)) : fallbackTotal / 2;
-      sgstRate = hasExplicitSgst ? Math.max(0, parseNum(data.sgst_rate, 0)) : fallbackTotal / 2;
-      cgstRate = Math.round(cgstRate * 100) / 100;
-      sgstRate = Math.round(sgstRate * 100) / 100;
-      gstRate = Math.round((cgstRate + sgstRate) * 100) / 100;
-      cgstAmount = Math.round(((taxableAmount * cgstRate) / 100) * 100) / 100;
-      sgstAmount = Math.round(((taxableAmount * sgstRate) / 100) * 100) / 100;
-      totalTax = Math.round((cgstAmount + sgstAmount) * 100) / 100;
-    }
+  let roundOff;
+  if (lockGrandTotal) {
+    const goal = round2(Math.max(0, parseNum(data.target_grand_total, 0)));
+    roundOff = round2(goal - (taxableAmount + totalTax + additionalCharges));
+  } else {
+    const parsedRoundOff = parseNum(data.round_off, NaN);
+    roundOff = !Number.isNaN(parsedRoundOff) ? round2(parsedRoundOff) : 0;
   }
 
-  const { additional_charges: additionalCharges, additional_charges_details: additionalChargesDetails } =
-    normalizeAdditionalCharges(data.additional_charges_details, data.additional_charges);
-
-  const parsedRoundOff = parseNum(data.round_off, NaN);
-  const roundOff = !Number.isNaN(parsedRoundOff) ? Math.round(parsedRoundOff * 100) / 100 : 0;
-
-  const grandTotal = Math.round(Math.max(0, taxableAmount + totalTax + additionalCharges + roundOff) * 100) / 100;
+  const grandTotal = round2(Math.max(0, taxableAmount + totalTax + additionalCharges + roundOff));
   const currencyCode = data.currency_code || 'INR';
   const grandTotalInWords = numberToWords(grandTotal, currencyCode === 'INR' ? 'Rupees' : 'Dollars');
 
@@ -328,10 +465,10 @@ function calculateInvoiceFinancials(data) {
     discount_rate: discountRate,
     discount_amount: discountAmount,
     taxable_amount: taxableAmount,
-    tax_type: taxType,
-    gst_rate: gstRate,
-    cgst_rate: cgstRate,
-    sgst_rate: sgstRate,
+    tax_type: taxRates.taxType,
+    gst_rate: taxRates.gstRate,
+    cgst_rate: taxRates.cgstRate,
+    sgst_rate: taxRates.sgstRate,
     cgst_amount: cgstAmount,
     sgst_amount: sgstAmount,
     igst_amount: igstAmount,
