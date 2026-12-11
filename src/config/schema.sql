@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS `company_profile` (
   `bank_branch` VARCHAR(100) DEFAULT '',
   `bank_account_holder` VARCHAR(150) DEFAULT '',
   `bank_upi_id` VARCHAR(100) DEFAULT '',
+  `is_default` TINYINT(1) NOT NULL DEFAULT 0,
   `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -117,10 +118,24 @@ CREATE TABLE IF NOT EXISTS `payrolls` (
   `payment_status` ENUM('Generated', 'Pending', 'Paid') DEFAULT 'Paid',
   `payment_method` ENUM('Bank Transfer', 'Cheque', 'Cash', 'Direct Deposit') DEFAULT 'Bank Transfer',
   `remarks` TEXT DEFAULT NULL,
+  `company_id` INT DEFAULT NULL,
+  `company_name` VARCHAR(255) DEFAULT '',
+  `company_address` TEXT DEFAULT NULL,
+  `company_registered_address` TEXT DEFAULT NULL,
+  `company_corporate_address` TEXT DEFAULT NULL,
+  `company_phone` VARCHAR(50) DEFAULT '',
+  `company_email` VARCHAR(150) DEFAULT '',
+  `company_gstin` VARCHAR(50) DEFAULT '',
+  `company_pan` VARCHAR(50) DEFAULT '',
+  `company_logo` LONGTEXT DEFAULT NULL,
+  `company_stamp` LONGTEXT DEFAULT NULL,
+  `company_signature` LONGTEXT DEFAULT NULL,
+  `currency_symbol` VARCHAR(10) DEFAULT '₹',
   `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   
   FOREIGN KEY (`employee_id`) REFERENCES `employees`(`id`) ON DELETE CASCADE,
+  INDEX `idx_payrolls_company_id` (`company_id`),
   UNIQUE KEY `idx_emp_month_year` (`employee_id`, `month`, `year`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -156,8 +171,12 @@ CREATE TABLE IF NOT EXISTS `invoices` (
   `client_gstin` VARCHAR(50) DEFAULT '',
 
   -- Company Details Snapshot
+  `company_id` INT DEFAULT NULL,
   `company_name` VARCHAR(255) DEFAULT '',
+  `company_tagline` VARCHAR(255) DEFAULT '',
   `company_address` TEXT DEFAULT NULL,
+  `company_registered_address` TEXT DEFAULT NULL,
+  `company_corporate_address` TEXT DEFAULT NULL,
   `company_phone` VARCHAR(50) DEFAULT '',
   `company_email` VARCHAR(150) DEFAULT '',
   `company_gstin` VARCHAR(50) DEFAULT '',
@@ -213,7 +232,8 @@ CREATE TABLE IF NOT EXISTS `invoices` (
   INDEX `idx_doc_type` (`doc_type`),
   INDEX `idx_bill_type` (`bill_type`),
   INDEX `idx_status` (`status`),
-  INDEX `idx_client_name` (`client_name`)
+  INDEX `idx_client_name` (`client_name`),
+  INDEX `idx_invoices_company_id` (`company_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 6. System Metadata Table (Tracks installation, initial seeding flags, and migrations)

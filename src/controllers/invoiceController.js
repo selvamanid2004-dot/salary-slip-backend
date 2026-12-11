@@ -16,8 +16,8 @@ class InvoiceController {
    */
   static async list(req, res, next) {
     try {
-      const { doc_type, bill_type, status, search } = req.query;
-      const documents = await InvoiceModel.getAll({ doc_type, bill_type, status, search });
+      const { doc_type, bill_type, status, search, company_id } = req.query;
+      const documents = await InvoiceModel.getAll({ doc_type, bill_type, status, search, company_id });
       res.json({ success: true, count: documents.length, data: documents });
     } catch (err) {
       logger.error(`[InvoiceController] List error: ${err.message}`);
@@ -190,7 +190,9 @@ class InvoiceController {
       if (!invoice) {
         return res.status(404).send('Document not found');
       }
-      const company = await CompanyModel.get();
+      const company = invoice.company_id
+        ? await CompanyModel.getById(invoice.company_id)
+        : (!invoice.company_name ? await CompanyModel.get() : null);
       const html = generateInvoiceHtml(invoice, company);
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.send(html);

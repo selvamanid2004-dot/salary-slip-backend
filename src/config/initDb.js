@@ -47,12 +47,14 @@ const seedCompany = {
   bank_ifsc_code: 'ICIC0001234',
   bank_branch: 'Cyber City DLF Phase 2, Gurugram',
   bank_account_holder: 'Apex Global Technologies Ltd.',
-  bank_upi_id: 'apexglobal@icici'
+  bank_upi_id: 'apexglobal@icici',
+  is_default: 1
 };
 
 const seedInvoices = [
   {
     id: 1,
+    company_id: 1,
     doc_type: 'invoice',
     doc_number: 'INV-2026-0001',
     bill_type: 'gst',
@@ -122,6 +124,7 @@ const seedInvoices = [
   },
   {
     id: 2,
+    company_id: 1,
     doc_type: 'quotation',
     doc_number: 'QT-2026-0001',
     bill_type: 'non_gst',
@@ -414,6 +417,119 @@ let companyAddressColsChecked = false;
 let companyBrandingColsChecked = false;
 let invoiceBrandingColsChecked = false;
 let invoiceAdditionalChargesColsChecked = false;
+let multiCompanyColsChecked = false;
+
+/**
+ * Ensures multi-company support columns exist across company_profile, invoices, and payrolls.
+ */
+async function ensureMultiCompanyColumns() {
+  if (multiCompanyColsChecked) return;
+  const dbStatus = require('./database').getDbStatus();
+  if (!dbStatus.isMySQL) return;
+
+  try {
+    // 1. company_profile.is_default
+    const compCols = await query('SHOW COLUMNS FROM `company_profile`');
+    const compColNames = new Set((compCols || []).map(c => c.Field));
+    if (!compColNames.has('is_default')) {
+      await query('ALTER TABLE `company_profile` ADD COLUMN `is_default` TINYINT(1) NOT NULL DEFAULT 0');
+      logger.info('[MySQL] Added is_default column to company_profile.');
+    }
+    const existingCompanies = await query('SELECT id, company_name, registered_address, corporate_address, address_line1, email, phone, gst_number, pan_number, logo_url, stamp_url, signature_url, currency_symbol, is_default FROM `company_profile` ORDER BY id ASC');
+    if (existingCompanies && existingCompanies.length > 0) {
+      const hasDefault = existingCompanies.some(c => Number(c.is_default) === 1);
+      if (!hasDefault) {
+        await query('UPDATE `company_profile` SET `is_default` = 1 WHERE `id` = ?', [existingCompanies[0].id]);
+      }
+    }
+
+    // 2. invoices multi-company linking & full address snapshots
+    const invCols = await query('SHOW COLUMNS FROM `invoices`');
+    const invColNames = new Set((invCols || []).map(c => c.Field));
+    const invAlterParts = [];
+    if (!invColNames.has('company_id')) {
+      invAlterParts.push('ADD COLUMN `company_id` INT DEFAULT NULL AFTER `client_gstin`');
+    }
+    if (!invColNames.has('company_tagline')) {
+      invAlterParts.push("ADD COLUMN `company_tagline` VARCHAR(255) DEFAULT '' AFTER `company_name`");
+    }
+    if (!invColNames.has('company_registered_address')) {
+      invAlterParts.push('ADD COLUMN `company_registered_address` TEXT DEFAULT NULL AFTER `company_address`');
+    }
+    if (!invColNames.has('company_corporate_address')) {
+      invAlterParts.push('ADD COLUMN `company_corporate_address` TEXT DEFAULT NULL AFTER `company_registered_address`');
+    }
+    if (invAlterParts.length > 0) {
+      await query(`ALTER TABLE \`invoices\` ${invAlterParts.join(', ')}`);
+      logger.info(`[MySQL] Added ${invAlterParts.length} multi-company column(s) to invoices.`);
+    }
+
+    const invIndexes = await query('SHOW INDEX FROM `invoices`');
+    const invIndexNames = new Set((invIndexes || []).map(i => i.Key_name));
+    if (!invIndexNames.has('idx_invoices_company_id')) {
+      try {
+        await query('ALTER TABLE `invoices` ADD INDEX `idx_invoices_company_id` (`company_id`)');
+      } catch (idxErr) {
+        logger.debug(`[MySQL] Note adding idx_invoices_company_id: ${idxErr.message}`);
+      }
+    }
+
+    // 3. payrolls multi-company linking & company snapshot columns
+    const payCols = await query('SHOW COLUMNS FROM `payrolls`');
+    const payColNames = new Set((payCols || []).map(c => c.Field));
+    const payRequiredCols = [
+      ['company_id', 'INT DEFAULT NULL'],
+      ['company_name', "VARCHAR(255) DEFAULT ''"],
+      ['company_address', 'TEXT DEFAULT NULL'],
+      ['company_registered_address', 'TEXT DEFAULT NULL'],
+      ['company_corporate_address', 'TEXT DEFAULT NULL'],
+      ['company_phone', "VARCHAR(50) DEFAULT ''"],
+      ['company_email', "VARCHAR(150) DEFAULT ''"],
+      ['company_gstin', "VARCHAR(50) DEFAULT ''"],
+      ['company_pan', "VARCHAR(50) DEFAULT ''"],
+      ['company_logo', 'LONGTEXT DEFAULT NULL'],
+      ['company_stamp', 'LONGTEXT DEFAULT NULL'],
+      ['company_signature', 'LONGTEXT DEFAULT NULL'],
+      ['currency_symbol', "VARCHAR(10) DEFAULT '₹'"]
+    ];
+    const payAlterParts = [];
+    for (const [col, def] of payRequiredCols) {
+      if (!payColNames.has(col)) {
+        payAlterParts.push(`ADD COLUMN \`${col}\` ${def}`);
+      }
+    }
+    if (payAlterParts.length > 0) {
+      await query(`ALTER TABLE \`payrolls\` ${payAlterParts.join(', ')}`);
+      logger.info(`[MySQL] Added ${payAlterParts.length} multi-company column(s) to payrolls.`);
+    }
+
+    const payIndexes = await query('SHOW INDEX FROM `payrolls`');
+    const payIndexNames = new Set((payIndexes || []).map(i => i.Key_name));
+    if (!payIndexNames.has('idx_payrolls_company_id')) {
+      try {
+        await query('ALTER TABLE `payrolls` ADD INDEX `idx_payrolls_company_id` (`company_id`)');
+      } catch (idxErr) {
+        logger.debug(`[MySQL] Note adding idx_payrolls_company_id: ${idxErr.message}`);
+      }
+    }
+
+    // 4. Backfill NULL company_id on pre-existing invoices and payrolls safely to default company
+    if (existingCompanies && existingCompanies.length > 0) {
+      const defComp = existingCompanies.find(c => Number(c.is_default) === 1) || existingCompanies[0];
+      await query('UPDATE `invoices` SET `company_id` = ? WHERE `company_id` IS NULL', [defComp.id]);
+      await query(
+        `UPDATE \`invoices\` SET \`company_registered_address\` = \`company_address\`
+         WHERE (\`company_registered_address\` IS NULL OR \`company_registered_address\` = '') AND \`company_address\` IS NOT NULL`
+      );
+      await query('UPDATE `payrolls` SET `company_id` = ? WHERE `company_id` IS NULL', [defComp.id]);
+    }
+
+    multiCompanyColsChecked = true;
+    logger.info('[MySQL] Verified Multi-Company columns across company_profile, invoices, and payrolls.');
+  } catch (err) {
+    logger.warn(`[MySQL] ensureMultiCompanyColumns check failed: ${err.message}`);
+  }
+}
 
 /**
  * Ensures additional_charges and additional_charges_details columns exist on invoices table.
@@ -981,6 +1097,14 @@ async function _runInitializeDatabase() {
       } else {
         invoiceAdditionalChargesColsChecked = true;
       }
+      if (!(await isMetaSet('multi_company_module_v1'))) {
+        await ensureMultiCompanyColumns();
+        if (multiCompanyColsChecked) {
+          await setMeta('multi_company_module_v1', 'true');
+        }
+      } else {
+        multiCompanyColsChecked = true;
+      }
       logger.info('[MySQL] Schema already initialized. Instant startup completed.');
       mysqlInitialized = true;
       return true;
@@ -1171,6 +1295,10 @@ async function _runInitializeDatabase() {
     if (invoiceAdditionalChargesColsChecked) {
       await setMeta('invoice_additional_charges_cols_v1', 'true');
     }
+    await ensureMultiCompanyColumns();
+    if (multiCompanyColsChecked) {
+      await setMeta('multi_company_module_v1', 'true');
+    }
     mysqlInitialized = true;
     return true;
 
@@ -1193,6 +1321,7 @@ module.exports = {
   ensureInvoicePaymentColumns,
   ensureVendorTables,
   ensureCompanyAddressColumns,
+  ensureMultiCompanyColumns,
   seedCompany,
   seedEmployees,
   seedPayrolls,

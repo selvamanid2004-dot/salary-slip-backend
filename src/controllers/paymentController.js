@@ -106,7 +106,8 @@ class PaymentController {
         serviceTitle,
         serviceDescription,
         sacCode,
-        isGst = true
+        isGst = true,
+        companyId
       } = req.body;
 
       if (!amount || Number(amount) <= 0) {
@@ -136,7 +137,8 @@ class PaymentController {
         serviceTitle: String(serviceTitle || 'IT Professional Services').substring(0, 50),
         serviceDescription: String(serviceDescription || '').substring(0, 100),
         sacCode: String(sacCode || '998314').substring(0, 10),
-        billType: isGst ? 'gst' : 'non_gst'
+        billType: isGst ? 'gst' : 'non_gst',
+        ...(companyId ? { companyId: String(companyId) } : {})
       };
 
       const order = await createRazorpayOrder({
@@ -177,7 +179,8 @@ class PaymentController {
     paymentDate, // Optional YYYY-MM-DD or Unix timestamp (seconds)
     customerData = {},
     serviceData = {},
-    billType = 'gst'
+    billType = 'gst',
+    companyId = null
   }) {
     // Ensure database connection and schema migrations are ready (critical on Render cold-start webhooks)
     await waitForDatabaseReady();
@@ -252,8 +255,13 @@ class PaymentController {
         return existing;
       }
 
-      // 1. Fetch company profile snapshot
-      await CompanyModel.get();
+      // 1. Fetch selected or default company profile snapshot
+      const resolvedCompId = companyId || customerData.companyId || null;
+      if (resolvedCompId) {
+        await CompanyModel.getById(resolvedCompId);
+      } else {
+        await CompanyModel.get();
+      }
 
       // 2. Prepare line items, tax breakdown, and exact paid round_off reconciliation
       const normalizedBillType = billType === 'non_gst' ? 'non_gst' : 'gst';
@@ -311,6 +319,7 @@ class PaymentController {
       const invoicePayload = {
         doc_type: 'invoice',
         bill_type: normalizedBillType,
+        company_id: resolvedCompId || undefined,
         issue_date: issueDateStr,
         due_date: null,
         status: 'paid',
@@ -365,7 +374,8 @@ class PaymentController {
         customerData = {},
         serviceData = {},
         amount, // in INR
-        billType = 'gst'
+        billType = 'gst',
+        companyId = null
       } = req.body;
 
       if (!razorpay_payment_id) {
@@ -416,7 +426,8 @@ class PaymentController {
         paymentDate: paymentCreatedAt,
         customerData,
         serviceData,
-        billType
+        billType,
+        companyId: companyId || customerData?.companyId || null
       });
 
       return res.json({
@@ -457,7 +468,8 @@ class PaymentController {
         serviceDescription,
         sacCode,
         isGst = true,
-        quotationId
+        quotationId,
+        companyId
       } = req.body;
 
       if (!amount || Number(amount) <= 0) {
@@ -480,7 +492,8 @@ class PaymentController {
         serviceDescription: String(serviceDescription || '').substring(0, 100),
         sacCode: String(sacCode || '998314').substring(0, 10),
         billType: isGst ? 'gst' : 'non_gst',
-        ...(quotationId ? { quotationId: String(quotationId) } : {})
+        ...(quotationId ? { quotationId: String(quotationId) } : {}),
+        ...(companyId ? { companyId: String(companyId) } : {})
       };
 
       const link = await createRazorpayPaymentLink({
@@ -567,7 +580,8 @@ class PaymentController {
             serviceDescription: notes.serviceDescription || link.description || `Payment via Razorpay Payment Link (${link.id})`,
             sacCode: notes.sacCode || '998314'
           },
-          billType: (notes.billType || 'gst').toLowerCase() === 'non_gst' ? 'non_gst' : 'gst'
+          billType: (notes.billType || 'gst').toLowerCase() === 'non_gst' ? 'non_gst' : 'gst',
+          companyId: notes.companyId ? Number(notes.companyId) : null
         });
         createdInvoices.push(inv);
       }
@@ -606,7 +620,8 @@ class PaymentController {
             serviceDescription: notes.serviceDescription || pay.description || `Payment received via Razorpay (${pay.id})`,
             sacCode: notes.sacCode || '998314'
           },
-          billType: (notes.billType || 'gst').toLowerCase() === 'non_gst' ? 'non_gst' : 'gst'
+          billType: (notes.billType || 'gst').toLowerCase() === 'non_gst' ? 'non_gst' : 'gst',
+          companyId: notes.companyId ? Number(notes.companyId) : null
         });
         createdInvoices.push(inv);
       }
@@ -816,7 +831,8 @@ class PaymentController {
           serviceDescription,
           sacCode: notes.sacCode || notes.sac_code || '998314'
         },
-        billType
+        billType,
+        companyId: notes.companyId || notes.company_id ? Number(notes.companyId || notes.company_id) : null
       });
 
       return res.json({

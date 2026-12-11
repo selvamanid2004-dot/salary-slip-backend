@@ -72,10 +72,12 @@ function generateSalarySlipHtml(payroll, employee, company) {
   const totalDeductions = Number(payroll.total_deductions) || 0;
   const netSalary = Math.max(0, grossEarnings - totalDeductions);
 
-  const companyName = escapeHtml(company?.company_name || 'WorkPulse Inc.');
-  const registeredAddress = escapeHtml(company?.registered_address || company?.address || company?.address_line1 || 'Company Address');
-  const corporateAddress = escapeHtml(company?.corporate_address || '');
-  const companyMobile = escapeHtml(company?.mobile_number || company?.phone || '');
+  const compSource = company || payroll.company || {};
+  const companyName = escapeHtml(payroll.company_name || compSource.company_name || 'WorkPulse Inc.');
+  const registeredAddress = escapeHtml(payroll.company_registered_address || payroll.company_address || compSource.registered_address || compSource.address || compSource.address_line1 || 'Company Address');
+  const corporateAddress = escapeHtml((payroll.company_corporate_address !== undefined && payroll.company_corporate_address !== null) ? payroll.company_corporate_address : (compSource.corporate_address || ''));
+  const companyMobile = escapeHtml(payroll.company_phone || compSource.mobile_number || compSource.phone || '');
+  const companyLogo = payroll.company_logo || compSource.logo_url || '';
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -296,7 +298,7 @@ function generateSalarySlipHtml(payroll, employee, company) {
     <!-- Company Details Header -->
     <div class="company-header">
       <div class="company-info">
-        ${company?.logo_url ? `<img src="${company.logo_url}" alt="Company Logo" class="company-logo" />` : ''}
+        ${companyLogo ? `<img src="${companyLogo}" alt="Company Logo" class="company-logo" />` : ''}
         <div class="company-details">
           <h1>${companyName}</h1>
           ${corporateAddress ? `<p style="font-weight:700; color:#0f172a;"><strong>Corporate Address:</strong> ${corporateAddress}</p>` : ''}

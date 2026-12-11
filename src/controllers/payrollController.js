@@ -18,8 +18,8 @@ const logger = require('../utils/logger');
  */
 const getPayrolls = async (req, res, next) => {
   try {
-    const { month, year, employee_id, status } = req.query;
-    const payrolls = await PayrollModel.getAll({ month, year, employee_id, status });
+    const { month, year, employee_id, status, company_id } = req.query;
+    const payrolls = await PayrollModel.getAll({ month, year, employee_id, status, company_id });
     res.json({
       success: true,
       count: payrolls.length,
@@ -70,7 +70,7 @@ const getPayrollById = async (req, res, next) => {
       });
     }
 
-    const company = await CompanyModel.get();
+    const company = slip.company || (slip.company_id ? await CompanyModel.getById(slip.company_id) : null) || await CompanyModel.get();
 
     res.json({
       success: true,
@@ -90,7 +90,7 @@ const getPayrollById = async (req, res, next) => {
  */
 const previewPayroll = async (req, res, next) => {
   try {
-    const { employee_id, month, year } = req.body;
+    const { employee_id, month, year, company_id } = req.body;
     const employee = await EmployeeModel.getById(employee_id);
     if (!employee) {
       return res.status(404).json({
@@ -104,7 +104,9 @@ const previewPayroll = async (req, res, next) => {
     const existing = (m && y) ? await PayrollModel.getByEmployeeAndMonth(employee_id, m, y) : null;
 
     const calculation = calculatePayroll(employee, req.body);
-    const company = await CompanyModel.get();
+    const company = company_id
+      ? await CompanyModel.getById(company_id)
+      : await CompanyModel.get();
 
     res.json({
       success: true,
@@ -127,7 +129,7 @@ const previewPayroll = async (req, res, next) => {
  */
 const generatePayroll = async (req, res, next) => {
   try {
-    const { employee_id } = req.body;
+    const { employee_id, company_id } = req.body;
     const employee = await EmployeeModel.getById(employee_id);
     if (!employee) {
       return res.status(404).json({
@@ -136,16 +138,25 @@ const generatePayroll = async (req, res, next) => {
       });
     }
 
+    const selectedCompany = company_id
+      ? await CompanyModel.getById(company_id)
+      : await CompanyModel.get();
+    if (company_id && !selectedCompany) {
+      return res.status(400).json({
+        success: false,
+        message: 'Selected company profile was not found.'
+      });
+    }
+
     // Perform accurate calculation based on employee structure and salary days
     const calculatedPayroll = calculatePayroll(employee, req.body);
     calculatedPayroll.is_locked = 1;
     calculatedPayroll.payment_status = 'Paid';
+    calculatedPayroll.company_id = selectedCompany?.id || null;
 
-    // Save record to DB
+    // Save record with company snapshot to DB
     const savedSlip = await PayrollModel.create(calculatedPayroll);
-    logger.info(`[Payroll] Successfully issued salary slip ${savedSlip.slip_number} for Employee ${employee.employee_code} (Month: ${savedSlip.month}/${savedSlip.year})`);
-
-    const company = await CompanyModel.get();
+    logger.info(`[Payroll] Successfully issued salary slip ${savedSlip.slip_number} for Employee ${employee.employee_code} under ${selectedCompany?.company_name || 'Company'} (Month: ${savedSlip.month}/${savedSlip.year})`);
 
     res.status(201).json({
       success: true,
@@ -153,7 +164,7 @@ const generatePayroll = async (req, res, next) => {
       data: {
         ...savedSlip,
         employee,
-        company
+        company: savedSlip.company || selectedCompany
       }
     });
   } catch (error) {
@@ -174,7 +185,7 @@ const getPayrollHtml = async (req, res, next) => {
     }
 
     const employee = await EmployeeModel.getById(slip.employee_id);
-    const company = await CompanyModel.get();
+    const company = slip.company || (slip.company_id ? await CompanyModel.getById(slip.company_id) : null) || await CompanyModel.get();
 
     const html = generateSalarySlipHtml(slip, employee, company);
     res.setHeader('Content-Type', 'text/html');
@@ -223,13 +234,24 @@ const bulkGeneratePayroll = async (req, res, next) => {
       default_salary_days = 30,
       employee_ids,
       custom_days = {},
-      payment_method = 'Bank Transfer'
+      payment_method = 'Bank Transfer',
+      company_id
     } = req.body;
 
     if (!month || month < 1 || month > 12) {
       return res.status(400).json({
         success: false,
         message: 'Valid month (1-12) is required'
+      });
+    }
+
+    const selectedCompany = company_id
+      ? await CompanyModel.getById(company_id)
+      : await CompanyModel.get();
+    if (company_id && !selectedCompany) {
+      return res.status(400).json({
+        success: false,
+        message: 'Selected company profile was not found.'
       });
     }
 
@@ -269,11 +291,13 @@ const bulkGeneratePayroll = async (req, res, next) => {
 
       calculated.is_locked = 1;
       calculated.payment_status = 'Paid';
+      calculated.company_id = selectedCompany?.id || null;
 
       const saved = await PayrollModel.create(calculated);
       issuedSlips.push({
         ...saved,
-        employee: emp
+        employee: emp,
+        company: saved.company || selectedCompany
       });
     }
 
@@ -296,8 +320,8 @@ const bulkGeneratePayroll = async (req, res, next) => {
  */
 const exportPayrollCsv = async (req, res, next) => {
   try {
-    const { month, year, employee_id, status } = req.query;
-    const payrolls = await PayrollModel.getAll({ month, year, employee_id, status });
+    const { month, year, employee_id, status, company_id } = req.query;
+    const payrolls = await PayrollModel.getAll({ month, year, employee_id, status, company_id });
 
     const headers = [
       'Payslip Month',
@@ -371,8 +395,8 @@ const exportPayrollCsv = async (req, res, next) => {
  */
 const getPayrollSummary = async (req, res, next) => {
   try {
-    const { month, year } = req.query;
-    const summary = await PayrollModel.getSummary({ month, year });
+    const { month, year, company_id } = req.query;
+    const summary = await PayrollModel.getSummary({ month, year, company_id });
     res.json({
       success: true,
       data: summary
@@ -388,7 +412,7 @@ const getPayrollSummary = async (req, res, next) => {
  */
 const getAnnualSalaryStatement = async (req, res, next) => {
   try {
-    const { employee_id, year } = req.query;
+    const { employee_id, year, company_id } = req.query;
     if (!employee_id || !year) {
       return res.status(400).json({
         success: false,
@@ -404,8 +428,21 @@ const getAnnualSalaryStatement = async (req, res, next) => {
       });
     }
 
-    const company = await CompanyModel.get();
-    const slips = await PayrollModel.getAll({ employee_id: Number(employee_id), year: Number(year) });
+    const slips = await PayrollModel.getAll({
+      employee_id: Number(employee_id),
+      year: Number(year),
+      company_id: company_id || undefined
+    });
+    let company = null;
+    if (company_id && company_id !== 'all') {
+      company = await CompanyModel.getById(company_id);
+    }
+    if (!company && slips.length > 0 && slips[0].company) {
+      company = slips[0].company;
+    }
+    if (!company) {
+      company = await CompanyModel.get();
+    }
 
     const monthNames = [
       'January', 'February', 'March', 'April', 'May', 'June',

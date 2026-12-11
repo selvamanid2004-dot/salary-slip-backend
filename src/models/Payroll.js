@@ -4,12 +4,105 @@
  */
 
 const { query, inMemoryStore, getDbStatus } = require('../config/database');
+const CompanyModel = require('./Company');
+
+function buildPayrollCompanySnapshot(company, fallback = {}) {
+  if (!company) {
+    return {
+      company_id: fallback.company_id ? Number(fallback.company_id) : null,
+      company_name: fallback.company_name || '',
+      company_address: fallback.company_address || fallback.company_registered_address || '',
+      company_registered_address: fallback.company_registered_address || fallback.company_address || '',
+      company_corporate_address: fallback.company_corporate_address || '',
+      company_phone: fallback.company_phone || '',
+      company_email: fallback.company_email || '',
+      company_gstin: fallback.company_gstin || '',
+      company_pan: fallback.company_pan || '',
+      company_logo: fallback.company_logo || '',
+      company_stamp: fallback.company_stamp || '',
+      company_signature: fallback.company_signature || '',
+      currency_symbol: fallback.currency_symbol || '₹'
+    };
+  }
+  const regAddr = company.registered_address || company.address || company.address_line1 || '';
+  return {
+    company_id: Number(company.id),
+    company_name: company.company_name || '',
+    company_address: regAddr,
+    company_registered_address: regAddr,
+    company_corporate_address: company.corporate_address || '',
+    company_phone: company.phone || company.mobile_number || '',
+    company_email: company.email || '',
+    company_gstin: company.gst_number || '',
+    company_pan: company.pan_number || '',
+    company_logo: company.logo_url || '',
+    company_stamp: company.stamp_url || '',
+    company_signature: company.signature_url || '',
+    currency_symbol: company.currency_symbol || '₹'
+  };
+}
+
+function attachCompanyToRow(row, companiesMap, defaultCompany) {
+  if (!row) return null;
+  const matched = row.company_id ? companiesMap.get(Number(row.company_id)) : null;
+  const fallbackComp = (!row.company_id && !row.company_name) ? defaultCompany : null;
+  const sourceComp = matched || fallbackComp;
+
+  const regAddr = row.company_registered_address || row.company_address || sourceComp?.registered_address || sourceComp?.address || '';
+  const corpAddr = (row.company_corporate_address !== undefined && row.company_corporate_address !== null && row.company_corporate_address !== '')
+    ? row.company_corporate_address
+    : (sourceComp?.corporate_address || '');
+  const phone = row.company_phone || sourceComp?.phone || sourceComp?.mobile_number || '';
+
+  const resolvedCompany = {
+    id: row.company_id ? Number(row.company_id) : (sourceComp?.id || null),
+    company_name: row.company_name || sourceComp?.company_name || '',
+    tagline: sourceComp?.tagline || '',
+    registered_address: regAddr,
+    corporate_address: corpAddr,
+    address: regAddr,
+    address_line1: regAddr,
+    phone,
+    mobile_number: phone,
+    email: row.company_email || sourceComp?.email || '',
+    gst_number: row.company_gstin || sourceComp?.gst_number || '',
+    pan_number: row.company_pan || sourceComp?.pan_number || '',
+    logo_url: (row.company_logo !== undefined && row.company_logo !== null && row.company_logo !== '')
+      ? row.company_logo
+      : (sourceComp?.logo_url || ''),
+    stamp_url: (row.company_stamp !== undefined && row.company_stamp !== null && row.company_stamp !== '')
+      ? row.company_stamp
+      : (sourceComp?.stamp_url || ''),
+    signature_url: (row.company_signature !== undefined && row.company_signature !== null && row.company_signature !== '')
+      ? row.company_signature
+      : (sourceComp?.signature_url || ''),
+    currency_symbol: row.currency_symbol || sourceComp?.currency_symbol || '₹'
+  };
+
+  return {
+    ...row,
+    salary_days: row.salary_days !== undefined ? row.salary_days : row.days_worked,
+    company_id: resolvedCompany.id,
+    company_name: resolvedCompany.company_name,
+    company: resolvedCompany
+  };
+}
 
 class PayrollModel {
+  static buildCompanySnapshot(company, fallback) {
+    return buildPayrollCompanySnapshot(company, fallback);
+  }
+
   /**
    * Retrieves all payroll records with optional filtering
    */
-  static async getAll({ month, year, employee_id, status } = {}) {
+  static async getAll({ month, year, employee_id, status, company_id } = {}) {
+    const [allCompanies, defaultCompany] = await Promise.all([
+      CompanyModel.getAll().catch(() => []),
+      CompanyModel.get().catch(() => null)
+    ]);
+    const companiesMap = new Map((allCompanies || []).map(c => [Number(c.id), c]));
+
     const isMock = !getDbStatus().isMySQL;
 
     if (isMock) {
@@ -26,18 +119,19 @@ class PayrollModel {
       if (status) {
         results = results.filter(p => p.payment_status === status);
       }
+      if (company_id && company_id !== 'all') {
+        results = results.filter(p => Number(p.company_id) === Number(company_id));
+      }
 
-      // Enrich with employee details
       return results.map(p => {
         const emp = inMemoryStore.employees.find(e => Number(e.id) === Number(p.employee_id));
-        return {
+        return attachCompanyToRow({
           ...p,
-          salary_days: p.salary_days !== undefined ? p.salary_days : p.days_worked,
           employee_code: emp ? emp.employee_code : '',
           employee_name: emp ? `${emp.first_name} ${emp.last_name}` : 'Unknown',
           department: emp ? emp.department : '',
           designation: emp ? emp.designation : ''
-        };
+        }, companiesMap, defaultCompany);
       });
     }
 
@@ -67,33 +161,40 @@ class PayrollModel {
       sql += ' AND p.payment_status = ?';
       params.push(status);
     }
+    if (company_id && company_id !== 'all') {
+      sql += ' AND p.company_id = ?';
+      params.push(Number(company_id));
+    }
 
     sql += ' ORDER BY p.year DESC, p.month DESC, p.id DESC';
     const rows = await query(sql, params);
-    return (rows || []).map(r => ({
-      ...r,
-      salary_days: r.salary_days !== undefined ? r.salary_days : r.days_worked
-    }));
+    return (rows || []).map(r => attachCompanyToRow(r, companiesMap, defaultCompany));
   }
 
   /**
    * Retrieves single payroll slip by ID
    */
   static async getById(id) {
+    const [allCompanies, defaultCompany] = await Promise.all([
+      CompanyModel.getAll().catch(() => []),
+      CompanyModel.get().catch(() => null)
+    ]);
+    const companiesMap = new Map((allCompanies || []).map(c => [Number(c.id), c]));
+
     const isMock = !getDbStatus().isMySQL;
 
     if (isMock) {
       const p = inMemoryStore.payrolls.find(item => Number(item.id) === Number(id));
       if (!p) return null;
       const emp = inMemoryStore.employees.find(e => Number(e.id) === Number(p.employee_id));
-      return {
+      return attachCompanyToRow({
         ...p,
         employee_code: emp ? emp.employee_code : '',
         employee_name: emp ? `${emp.first_name} ${emp.last_name}` : 'Unknown',
         department: emp ? emp.department : '',
         designation: emp ? emp.designation : '',
         employee: emp || null
-      };
+      }, companiesMap, defaultCompany);
     }
 
     const sql = `
@@ -107,11 +208,7 @@ class PayrollModel {
     `;
     const rows = await query(sql, [id]);
     if (rows && rows.length > 0) {
-      const row = rows[0];
-      return {
-        ...row,
-        salary_days: row.salary_days !== undefined ? row.salary_days : row.days_worked
-      };
+      return attachCompanyToRow(rows[0], companiesMap, defaultCompany);
     }
     return null;
   }
@@ -120,21 +217,26 @@ class PayrollModel {
    * Retrieves single payroll slip by Slip Number
    */
   static async getBySlipNumber(slipNumber) {
+    const [allCompanies, defaultCompany] = await Promise.all([
+      CompanyModel.getAll().catch(() => []),
+      CompanyModel.get().catch(() => null)
+    ]);
+    const companiesMap = new Map((allCompanies || []).map(c => [Number(c.id), c]));
+
     const isMock = !getDbStatus().isMySQL;
 
     if (isMock) {
       const p = inMemoryStore.payrolls.find(item => item.slip_number === slipNumber);
       if (!p) return null;
       const emp = inMemoryStore.employees.find(e => Number(e.id) === Number(p.employee_id));
-      return {
+      return attachCompanyToRow({
         ...p,
-        salary_days: p.salary_days !== undefined ? p.salary_days : p.days_worked,
         employee_code: emp ? emp.employee_code : '',
         employee_name: emp ? `${emp.first_name} ${emp.last_name}` : 'Unknown',
         department: emp ? emp.department : '',
         designation: emp ? emp.designation : '',
         employee: emp || null
-      };
+      }, companiesMap, defaultCompany);
     }
 
     const sql = `
@@ -148,11 +250,7 @@ class PayrollModel {
     `;
     const rows = await query(sql, [slipNumber]);
     if (rows && rows.length > 0) {
-      const row = rows[0];
-      return {
-        ...row,
-        salary_days: row.salary_days !== undefined ? row.salary_days : row.days_worked
-      };
+      return attachCompanyToRow(rows[0], companiesMap, defaultCompany);
     }
     return null;
   }
@@ -161,6 +259,12 @@ class PayrollModel {
    * Retrieves single payroll slip by Employee ID, Month, and Year
    */
   static async getByEmployeeAndMonth(employeeId, month, year) {
+    const [allCompanies, defaultCompany] = await Promise.all([
+      CompanyModel.getAll().catch(() => []),
+      CompanyModel.get().catch(() => null)
+    ]);
+    const companiesMap = new Map((allCompanies || []).map(c => [Number(c.id), c]));
+
     const isMock = !getDbStatus().isMySQL;
 
     if (isMock) {
@@ -184,11 +288,7 @@ class PayrollModel {
     `;
     const rows = await query(sql, [Number(employeeId), Number(month), Number(year)]);
     if (rows && rows.length > 0) {
-      const row = rows[0];
-      return {
-        ...row,
-        salary_days: row.salary_days !== undefined ? row.salary_days : row.days_worked
-      };
+      return attachCompanyToRow(rows[0], companiesMap, defaultCompany);
     }
     return null;
   }
@@ -198,10 +298,19 @@ class PayrollModel {
    * Ensures the salary slip is successfully saved and locked upon issuance.
    */
   static async create(data) {
+    const selectedCompany = data.company_id
+      ? await CompanyModel.getById(data.company_id)
+      : await CompanyModel.get();
+    if (data.company_id && !selectedCompany) {
+      const err = new Error('Selected company profile was not found.');
+      err.statusCode = 400;
+      throw err;
+    }
+    const compSnap = buildPayrollCompanySnapshot(selectedCompany, data);
+
     const isMock = !getDbStatus().isMySQL;
 
     if (isMock) {
-      // Find existing slip for this employee, month, and year if previously issued
       const existingIdx = inMemoryStore.payrolls.findIndex(
         p => Number(p.employee_id) === Number(data.employee_id) &&
              Number(p.month) === Number(data.month) &&
@@ -214,6 +323,7 @@ class PayrollModel {
 
       const record = {
         ...data,
+        ...compSnap,
         id: existingIdx !== -1 ? inMemoryStore.payrolls[existingIdx].id : nextId,
         is_locked: 1,
         payment_status: 'Paid',
@@ -236,8 +346,11 @@ class PayrollModel {
         medical_pay, special_allowance_pay, bonus, overtime_pay, gross_earnings,
         pf_deduction, professional_tax_deduction, tds_tax_deduction, esi_deduction,
         other_deductions, total_deductions, net_salary, net_salary_in_words,
-        payment_status, payment_method, remarks
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        payment_status, payment_method, remarks,
+        company_id, company_name, company_address, company_registered_address, company_corporate_address,
+        company_phone, company_email, company_gstin, company_pan,
+        company_logo, company_stamp, company_signature, currency_symbol
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON DUPLICATE KEY UPDATE
         slip_number = VALUES(slip_number),
         payment_date = VALUES(payment_date),
@@ -263,7 +376,20 @@ class PayrollModel {
         net_salary_in_words = VALUES(net_salary_in_words),
         payment_status = VALUES(payment_status),
         payment_method = VALUES(payment_method),
-        remarks = VALUES(remarks)
+        remarks = VALUES(remarks),
+        company_id = VALUES(company_id),
+        company_name = VALUES(company_name),
+        company_address = VALUES(company_address),
+        company_registered_address = VALUES(company_registered_address),
+        company_corporate_address = VALUES(company_corporate_address),
+        company_phone = VALUES(company_phone),
+        company_email = VALUES(company_email),
+        company_gstin = VALUES(company_gstin),
+        company_pan = VALUES(company_pan),
+        company_logo = VALUES(company_logo),
+        company_stamp = VALUES(company_stamp),
+        company_signature = VALUES(company_signature),
+        currency_symbol = VALUES(currency_symbol)
     `;
 
     const result = await query(sql, [
@@ -274,7 +400,12 @@ class PayrollModel {
       data.pf_deduction, data.professional_tax_deduction, data.tds_tax_deduction,
       data.esi_deduction, data.other_deductions, data.total_deductions,
       data.net_salary, data.net_salary_in_words, data.payment_status || 'Paid',
-      data.payment_method || 'Bank Transfer', data.remarks
+      data.payment_method || 'Bank Transfer', data.remarks,
+      compSnap.company_id, compSnap.company_name, compSnap.company_address,
+      compSnap.company_registered_address, compSnap.company_corporate_address,
+      compSnap.company_phone, compSnap.company_email, compSnap.company_gstin,
+      compSnap.company_pan, compSnap.company_logo, compSnap.company_stamp,
+      compSnap.company_signature, compSnap.currency_symbol
     ]);
 
     const recordId = result.insertId || (await this.getByEmployeeAndMonth(data.employee_id, data.month, data.year))?.id;
@@ -302,8 +433,8 @@ class PayrollModel {
   /**
    * Summarizes monthly payroll
    */
-  static async getSummary({ month, year } = {}) {
-    const payrolls = await this.getAll({ month, year });
+  static async getSummary({ month, year, company_id } = {}) {
+    const payrolls = await this.getAll({ month, year, company_id });
     let totalGross = 0;
     let totalDeductions = 0;
     let totalNet = 0;

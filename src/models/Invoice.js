@@ -68,6 +68,16 @@ function normalizeRetrievedDocument(doc) {
   doc.tenure_type = tenure_type;
   doc.tenure_details = tenure_details;
   doc.client_name = formatCustomerNameWithMr(doc.client_name);
+  doc.company_id = doc.company_id ? Number(doc.company_id) : null;
+  if (doc.company_registered_address === undefined || doc.company_registered_address === null) {
+    doc.company_registered_address = doc.company_address || '';
+  }
+  if (doc.company_corporate_address === undefined || doc.company_corporate_address === null) {
+    doc.company_corporate_address = '';
+  }
+  if (doc.company_tagline === undefined || doc.company_tagline === null) {
+    doc.company_tagline = '';
+  }
   if (Array.isArray(doc.items)) {
     doc.items = doc.items.map(it => ({
       ...it,
@@ -234,7 +244,7 @@ class InvoiceModel {
   /**
    * Retrieves all invoices or quotations with filtering
    */
-  static async getAll({ doc_type, bill_type, status, search } = {}) {
+  static async getAll({ doc_type, bill_type, status, search, company_id } = {}) {
     const isMock = !getDbStatus().isMySQL;
 
     if (isMock) {
@@ -249,17 +259,21 @@ class InvoiceModel {
       if (status && status !== 'all') {
         list = list.filter(i => i.status === status);
       }
+      if (company_id && company_id !== 'all') {
+        list = list.filter(i => Number(i.company_id) === Number(company_id));
+      }
       if (search && search.trim()) {
         const q = search.trim().toLowerCase();
         list = list.filter(i =>
           (i.doc_number && i.doc_number.toLowerCase().includes(q)) ||
           (i.client_name && i.client_name.toLowerCase().includes(q)) ||
-          (i.client_company && i.client_company.toLowerCase().includes(q))
+          (i.client_company && i.client_company.toLowerCase().includes(q)) ||
+          (i.company_name && i.company_name.toLowerCase().includes(q))
         );
       }
 
       // Sort strictly by ascending document number (001, 002, 003...)
-      return list.sort(compareDocumentsByNumberAsc);
+      return list.map(i => normalizeRetrievedDocument({ ...i })).sort(compareDocumentsByNumberAsc);
     }
 
     let sql = 'SELECT * FROM `invoices` WHERE 1=1';
@@ -277,10 +291,14 @@ class InvoiceModel {
       sql += ' AND status = ?';
       params.push(status);
     }
+    if (company_id && company_id !== 'all') {
+      sql += ' AND company_id = ?';
+      params.push(Number(company_id));
+    }
     if (search && search.trim()) {
-      sql += ' AND (doc_number LIKE ? OR client_name LIKE ? OR client_company LIKE ?)';
+      sql += ' AND (doc_number LIKE ? OR client_name LIKE ? OR client_company LIKE ? OR company_name LIKE ?)';
       const s = `%${search.trim()}%`;
-      params.push(s, s, s);
+      params.push(s, s, s, s);
     }
 
     sql += ' ORDER BY doc_number ASC, id ASC';
@@ -309,10 +327,64 @@ class InvoiceModel {
   }
 
   /**
+   * Resolves a clean company & bank snapshot strictly from the selected company (never mixing companies).
+   */
+  static resolveCompanySnapshot(company, data = {}, preserveExisting = null) {
+    const pick = (dataVal, compVal, existingVal = '') => {
+      if (dataVal !== undefined && dataVal !== null) return dataVal;
+      if (compVal !== undefined && compVal !== null) return compVal;
+      return existingVal;
+    };
+
+    const compName = company
+      ? (company.company_name || '')
+      : (data.company_name ?? preserveExisting?.company_name ?? '');
+    const regAddr = company
+      ? (company.registered_address || company.address || '')
+      : (data.company_registered_address ?? data.company_address ?? preserveExisting?.company_registered_address ?? preserveExisting?.company_address ?? '');
+    const corpAddr = company
+      ? (company.corporate_address || '')
+      : (data.company_corporate_address ?? preserveExisting?.company_corporate_address ?? '');
+
+    return {
+      company_id: company?.id ? Number(company.id) : (data.company_id ? Number(data.company_id) : (preserveExisting?.company_id || null)),
+      company_name: compName,
+      company_tagline: company ? (company.tagline || '') : (data.company_tagline ?? preserveExisting?.company_tagline ?? ''),
+      company_address: regAddr,
+      company_registered_address: regAddr,
+      company_corporate_address: corpAddr,
+      company_phone: company ? (company.phone || company.mobile_number || '') : (data.company_phone ?? preserveExisting?.company_phone ?? ''),
+      company_email: company ? (company.email || '') : (data.company_email ?? preserveExisting?.company_email ?? ''),
+      company_gstin: company ? (company.gst_number || '') : (data.company_gstin ?? preserveExisting?.company_gstin ?? ''),
+      company_pan: '',
+      company_logo: company ? (company.logo_url || '') : (data.company_logo ?? preserveExisting?.company_logo ?? ''),
+      company_stamp: company ? (company.stamp_url || '') : (data.company_stamp ?? preserveExisting?.company_stamp ?? ''),
+      company_signature: company ? (company.signature_url || '') : (data.company_signature ?? preserveExisting?.company_signature ?? ''),
+      bank_name: pick(data.bank_name, company?.bank_name, preserveExisting?.bank_name || ''),
+      bank_account_no: pick(data.bank_account_no, company?.bank_account_no, preserveExisting?.bank_account_no || ''),
+      bank_ifsc: pick(data.bank_ifsc, company?.bank_ifsc_code, preserveExisting?.bank_ifsc || ''),
+      bank_branch: pick(data.bank_branch, company?.bank_branch, preserveExisting?.bank_branch || ''),
+      bank_account_holder: pick(data.bank_account_holder, company?.bank_account_holder || compName, preserveExisting?.bank_account_holder || compName),
+      bank_upi_id: pick(data.bank_upi_id, company?.bank_upi_id, preserveExisting?.bank_upi_id || ''),
+      currency_symbol: data.currency_symbol || company?.currency_symbol || preserveExisting?.currency_symbol || '₹'
+    };
+  }
+
+  /**
    * Creates a new invoice or quotation
    */
   static async create(data) {
-    const company = await CompanyModel.get();
+    let company = null;
+    if (data.company_id !== undefined && data.company_id !== null && String(data.company_id).trim() !== '') {
+      company = await CompanyModel.getById(data.company_id);
+      if (!company) {
+        const err = new Error('Selected company profile was not found.');
+        err.statusCode = 400;
+        throw err;
+      }
+    } else if (!data.company_name) {
+      company = await CompanyModel.get();
+    }
 
     // Financial calculations
     const financials = calculateInvoiceFinancials(data);
@@ -324,24 +396,8 @@ class InvoiceModel {
       ? String(data.doc_number).trim()
       : await this.getNextNumber(docType, data.issue_date);
 
-    // Company Snapshot
-    const compName = data.company_name || company?.company_name || '';
-    const compAddress = data.company_address || company?.registered_address || company?.address || '';
-    const compPhone = data.company_phone || company?.phone || company?.mobile_number || '';
-    const compEmail = data.company_email || company?.email || '';
-    const compGstin = data.company_gstin || company?.gst_number || '';
-    const compPan = '';
-    const compLogo = data.company_logo || company?.logo_url || '';
-    const compStamp = data.company_stamp !== undefined ? data.company_stamp : (company?.stamp_url || '');
-    const compSignature = data.company_signature !== undefined ? data.company_signature : (company?.signature_url || '');
-
-    // Bank Details Snapshot
-    const bankName = data.bank_name || company?.bank_name || '';
-    const bankAccount = data.bank_account_no || company?.bank_account_no || '';
-    const bankIfsc = data.bank_ifsc || company?.bank_ifsc_code || '';
-    const bankBranch = data.bank_branch || company?.bank_branch || '';
-    const bankHolder = data.bank_account_holder || company?.bank_account_holder || compName;
-    const bankUpi = data.bank_upi_id || company?.bank_upi_id || '';
+    // Isolated Company + Bank Snapshot (when selected company exists, always populate directly from it unless overridden for bank fields)
+    const snap = this.resolveCompanySnapshot(company, data);
 
     const newRecord = {
       doc_type: docType,
@@ -359,21 +415,25 @@ class InvoiceModel {
       client_state: (data.client_state || '').trim(),
       client_pincode: (data.client_pincode || '').trim(),
       client_gstin: (data.client_gstin || '').trim(),
-      company_name: compName,
-      company_address: compAddress,
-      company_phone: compPhone,
-      company_email: compEmail,
-      company_gstin: compGstin,
-      company_pan: compPan,
-      company_logo: compLogo,
-      company_stamp: compStamp,
-      company_signature: compSignature,
-      bank_name: bankName,
-      bank_account_no: bankAccount,
-      bank_ifsc: bankIfsc,
-      bank_branch: bankBranch,
-      bank_account_holder: bankHolder,
-      bank_upi_id: bankUpi,
+      company_id: snap.company_id,
+      company_name: snap.company_name,
+      company_tagline: snap.company_tagline,
+      company_address: snap.company_address,
+      company_registered_address: snap.company_registered_address,
+      company_corporate_address: snap.company_corporate_address,
+      company_phone: snap.company_phone,
+      company_email: snap.company_email,
+      company_gstin: snap.company_gstin,
+      company_pan: snap.company_pan,
+      company_logo: snap.company_logo,
+      company_stamp: snap.company_stamp,
+      company_signature: snap.company_signature,
+      bank_name: snap.bank_name,
+      bank_account_no: snap.bank_account_no,
+      bank_ifsc: snap.bank_ifsc,
+      bank_branch: snap.bank_branch,
+      bank_account_holder: snap.bank_account_holder,
+      bank_upi_id: snap.bank_upi_id,
       items: financials.items,
       subtotal: financials.subtotal,
       discount_rate: financials.discount_rate,
@@ -389,7 +449,7 @@ class InvoiceModel {
       round_off: financials.round_off,
       grand_total: financials.grand_total,
       grand_total_in_words: financials.grand_total_in_words,
-      currency_symbol: data.currency_symbol || company?.currency_symbol || '₹',
+      currency_symbol: snap.currency_symbol,
       notes: data.notes || '',
       terms: data.terms || '',
       ...normalizeTenureData(data.tenure_type, data.tenure_details),
@@ -429,7 +489,7 @@ class InvoiceModel {
         : 1;
       newRecord.id = newId;
       inMemoryStore.invoices.push(newRecord);
-      return newRecord;
+      return normalizeRetrievedDocument({ ...newRecord });
     }
 
     if (hasExplicitNumber) {
@@ -450,13 +510,14 @@ class InvoiceModel {
       INSERT INTO \`invoices\` (
         doc_type, doc_number, bill_type, issue_date, due_date, status,
         client_name, client_company, client_email, client_phone, client_address, client_city, client_state, client_pincode, client_gstin,
-        company_name, company_address, company_phone, company_email, company_gstin, company_pan, company_logo, company_stamp, company_signature,
+        company_id, company_name, company_tagline, company_address, company_registered_address, company_corporate_address,
+        company_phone, company_email, company_gstin, company_pan, company_logo, company_stamp, company_signature,
         bank_name, bank_account_no, bank_ifsc, bank_branch, bank_account_holder, bank_upi_id,
         items, subtotal, discount_rate, discount_amount, tax_type, gst_rate,
         cgst_amount, sgst_amount, igst_amount, total_tax, additional_charges, additional_charges_details, round_off, grand_total, grand_total_in_words,
         currency_symbol, notes, terms, tenure_type, tenure_details, converted_from_id,
         payment_id, order_id, payment_link_id, payment_method
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
 
     // Retry doc_number collision up to 3 times if concurrent invoices generate the same sequence
@@ -465,7 +526,9 @@ class InvoiceModel {
         newRecord.doc_type, newRecord.doc_number, newRecord.bill_type, newRecord.issue_date, newRecord.due_date, newRecord.status,
         newRecord.client_name, newRecord.client_company, newRecord.client_email, newRecord.client_phone, newRecord.client_address,
         newRecord.client_city, newRecord.client_state, newRecord.client_pincode, newRecord.client_gstin,
-        newRecord.company_name, newRecord.company_address, newRecord.company_phone, newRecord.company_email, newRecord.company_gstin,
+        newRecord.company_id, newRecord.company_name, newRecord.company_tagline, newRecord.company_address,
+        newRecord.company_registered_address, newRecord.company_corporate_address,
+        newRecord.company_phone, newRecord.company_email, newRecord.company_gstin,
         newRecord.company_pan, newRecord.company_logo, newRecord.company_stamp, newRecord.company_signature,
         newRecord.bank_name, newRecord.bank_account_no, newRecord.bank_ifsc, newRecord.bank_branch, newRecord.bank_account_holder, newRecord.bank_upi_id,
         JSON.stringify(newRecord.items), newRecord.subtotal, newRecord.discount_rate, newRecord.discount_amount, newRecord.tax_type, newRecord.gst_rate,
@@ -507,19 +570,42 @@ class InvoiceModel {
     const existing = await this.getById(id);
     if (!existing) return null;
 
-    const company = await CompanyModel.get();
+    const requestedCompanyId = (data.company_id !== undefined && data.company_id !== null && String(data.company_id).trim() !== '')
+      ? Number(data.company_id)
+      : null;
+    const isSwitchingCompany = Boolean(requestedCompanyId && requestedCompanyId !== Number(existing.company_id));
+    const lookupId = requestedCompanyId || existing.company_id || null;
+    const company = lookupId ? await CompanyModel.getById(lookupId) : (!existing.company_name ? await CompanyModel.get() : null);
+
+    if (requestedCompanyId && !company) {
+      const err = new Error('Selected company profile was not found.');
+      err.statusCode = 400;
+      throw err;
+    }
+
     const merged = { ...existing, ...data };
     const targetDocType = merged.doc_type === 'quotation' ? 'quotation' : 'invoice';
     const targetDocNumber = String(merged.doc_number || existing.doc_number || '').trim() || existing.doc_number;
     merged.doc_type = targetDocType;
     merged.doc_number = targetDocNumber;
     merged.client_name = formatCustomerNameWithMr(merged.client_name);
-    merged.company_stamp = data.company_stamp !== undefined
-      ? data.company_stamp
-      : (company?.stamp_url !== undefined ? company.stamp_url : (existing.company_stamp || ''));
-    merged.company_signature = data.company_signature !== undefined
-      ? data.company_signature
-      : (company?.signature_url !== undefined ? company.signature_url : (existing.company_signature || ''));
+
+    if (isSwitchingCompany || (requestedCompanyId && !existing.company_name)) {
+      const snap = this.resolveCompanySnapshot(company, data, existing);
+      Object.assign(merged, snap);
+    } else if (company) {
+      // Keep document's existing/edited snapshot, only backfill missing fields from its linked company
+      merged.company_id = company.id;
+      if (data.company_stamp === undefined && !existing.company_stamp) merged.company_stamp = company.stamp_url || '';
+      if (data.company_signature === undefined && !existing.company_signature) merged.company_signature = company.signature_url || '';
+      if (data.company_tagline === undefined && !existing.company_tagline) merged.company_tagline = company.tagline || '';
+      if (data.company_registered_address === undefined && !existing.company_registered_address) {
+        merged.company_registered_address = existing.company_address || company.registered_address || '';
+      }
+      if (data.company_corporate_address === undefined && !existing.company_corporate_address) {
+        merged.company_corporate_address = company.corporate_address || '';
+      }
+    }
 
     const financials = calculateInvoiceFinancials(merged);
     const normalizedTenure = normalizeTenureData(merged.tenure_type, merged.tenure_details);
@@ -620,7 +706,8 @@ class InvoiceModel {
         UPDATE \`invoices\` SET
           doc_type = ?, doc_number = ?, bill_type = ?, issue_date = ?, due_date = ?, status = ?,
           client_name = ?, client_company = ?, client_email = ?, client_phone = ?, client_address = ?, client_city = ?, client_state = ?, client_pincode = ?, client_gstin = ?,
-          company_name = ?, company_address = ?, company_phone = ?, company_email = ?, company_gstin = ?, company_pan = ?, company_logo = ?, company_stamp = ?, company_signature = ?,
+          company_id = ?, company_name = ?, company_tagline = ?, company_address = ?, company_registered_address = ?, company_corporate_address = ?,
+          company_phone = ?, company_email = ?, company_gstin = ?, company_pan = ?, company_logo = ?, company_stamp = ?, company_signature = ?,
           bank_name = ?, bank_account_no = ?, bank_ifsc = ?, bank_branch = ?, bank_account_holder = ?, bank_upi_id = ?,
           items = ?, subtotal = ?, discount_rate = ?, discount_amount = ?, tax_type = ?, gst_rate = ?,
           cgst_amount = ?, sgst_amount = ?, igst_amount = ?, total_tax = ?, additional_charges = ?, additional_charges_details = ?, round_off = ?, grand_total = ?, grand_total_in_words = ?,
@@ -632,8 +719,10 @@ class InvoiceModel {
         merged.doc_type, merged.doc_number, financials.bill_type, merged.issue_date, merged.due_date || null, merged.status,
         merged.client_name, merged.client_company, merged.client_email, merged.client_phone, merged.client_address,
         merged.client_city, merged.client_state, merged.client_pincode, merged.client_gstin,
-        merged.company_name, merged.company_address, merged.company_phone, merged.company_email, merged.company_gstin,
-        merged.company_pan, merged.company_logo, merged.company_stamp, merged.company_signature,
+        merged.company_id || null, merged.company_name || '', merged.company_tagline || '', merged.company_address || '',
+        merged.company_registered_address || merged.company_address || '', merged.company_corporate_address || '',
+        merged.company_phone || '', merged.company_email || '', merged.company_gstin || '',
+        merged.company_pan || '', merged.company_logo || '', merged.company_stamp || '', merged.company_signature || '',
         merged.bank_name, merged.bank_account_no, merged.bank_ifsc, merged.bank_branch, merged.bank_account_holder, merged.bank_upi_id,
         JSON.stringify(financials.items), financials.subtotal, financials.discount_rate, financials.discount_amount, financials.tax_type, financials.gst_rate,
         financials.cgst_amount, financials.sgst_amount, financials.igst_amount, financials.total_tax, financials.additional_charges, JSON.stringify(financials.additional_charges_details), financials.round_off, financials.grand_total, financials.grand_total_in_words,

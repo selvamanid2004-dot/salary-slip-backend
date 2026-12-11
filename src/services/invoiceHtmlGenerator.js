@@ -160,36 +160,47 @@ function generateInvoiceHtml(invoice, company) {
     `;
   };
 
-  // Fallbacks for Company info (Registered & Corporate Address, PAN removed)
-  const compName = invoice.company_name || company?.company_name || 'Apex Global Technologies Ltd.';
-  const compTagline = company?.tagline || '';
-  const compRegisteredAddress = company?.registered_address || invoice.company_address || company?.address || [
-    company?.address_line1,
-    company?.address_line2,
-    company?.city,
-    company?.state,
-    company?.postal_code
-  ].filter(Boolean).join(', ');
-  const compCorporateAddress = company?.corporate_address || '';
-  const compPhone = invoice.company_phone || company?.phone || company?.mobile_number || '';
-  const compEmail = invoice.company_email || company?.email || '';
-  const compGstin = invoice.company_gstin || company?.gst_number || '';
-  const compLogo = invoice.company_logo || company?.logo_url || '';
-  const compStamp = (company && company.stamp_url !== undefined)
-    ? company.stamp_url
-    : (invoice.company_stamp || '');
-  const compSignature = (company && company.signature_url !== undefined)
-    ? company.signature_url
-    : (invoice.company_signature || '');
+  // Isolated Company info: match linked company only, prioritizing document snapshot first to avoid cross-company bleed
+  const linkedCompany = (company && (!invoice.company_id || Number(company.id) === Number(invoice.company_id)))
+    ? company
+    : null;
+  const compName = invoice.company_name || linkedCompany?.company_name || 'WorkPulse Inc.';
+  const compTagline = (invoice.company_tagline !== undefined && invoice.company_tagline !== null)
+    ? invoice.company_tagline
+    : (linkedCompany?.tagline || '');
+  const compRegisteredAddress = (invoice.company_registered_address !== undefined && invoice.company_registered_address !== null && invoice.company_registered_address !== '')
+    ? invoice.company_registered_address
+    : (invoice.company_address || linkedCompany?.registered_address || linkedCompany?.address || [
+      linkedCompany?.address_line1,
+      linkedCompany?.address_line2,
+      linkedCompany?.city,
+      linkedCompany?.state,
+      linkedCompany?.postal_code
+    ].filter(Boolean).join(', '));
+  const compCorporateAddress = (invoice.company_corporate_address !== undefined && invoice.company_corporate_address !== null)
+    ? invoice.company_corporate_address
+    : (linkedCompany?.corporate_address || '');
+  const compPhone = invoice.company_phone || linkedCompany?.phone || linkedCompany?.mobile_number || '';
+  const compEmail = invoice.company_email || linkedCompany?.email || '';
+  const compGstin = invoice.company_gstin || linkedCompany?.gst_number || '';
+  const compLogo = (invoice.company_logo !== undefined && invoice.company_logo !== null)
+    ? (invoice.company_logo || (invoice.company_id ? '' : (linkedCompany?.logo_url || '')))
+    : (linkedCompany?.logo_url || '');
+  const compStamp = (invoice.company_stamp !== undefined && invoice.company_stamp !== null)
+    ? (invoice.company_stamp || (invoice.company_id ? '' : (linkedCompany?.stamp_url || '')))
+    : (linkedCompany?.stamp_url || '');
+  const compSignature = (invoice.company_signature !== undefined && invoice.company_signature !== null)
+    ? (invoice.company_signature || (invoice.company_id ? '' : (linkedCompany?.signature_url || '')))
+    : (linkedCompany?.signature_url || '');
   const hasStampOrSig = Boolean(compStamp || compSignature);
 
   // Bank Details
-  const bankName = invoice.bank_name || company?.bank_name || '';
-  const bankAccount = invoice.bank_account_no || company?.bank_account_no || '';
-  const bankIfsc = invoice.bank_ifsc || company?.bank_ifsc_code || '';
-  const bankBranch = invoice.bank_branch || company?.bank_branch || '';
-  const bankHolder = invoice.bank_account_holder || company?.bank_account_holder || compName;
-  const bankUpi = invoice.bank_upi_id || company?.bank_upi_id || '';
+  const bankName = invoice.bank_name || linkedCompany?.bank_name || '';
+  const bankAccount = invoice.bank_account_no || linkedCompany?.bank_account_no || '';
+  const bankIfsc = invoice.bank_ifsc || linkedCompany?.bank_ifsc_code || '';
+  const bankBranch = invoice.bank_branch || linkedCompany?.bank_branch || '';
+  const bankHolder = invoice.bank_account_holder || linkedCompany?.bank_account_holder || compName;
+  const bankUpi = invoice.bank_upi_id || linkedCompany?.bank_upi_id || '';
 
   const hasBankDetails = Boolean(bankName || bankAccount || bankIfsc || bankBranch || bankUpi);
 
