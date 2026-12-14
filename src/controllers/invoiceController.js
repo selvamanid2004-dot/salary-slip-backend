@@ -26,6 +26,21 @@ class InvoiceController {
   }
 
   /**
+   * GET /api/billing/summary
+   * Returns aggregated sales breakdown: Product Sales, IT Services, Bill Amount, Quotation Amount
+   */
+  static async getSummary(req, res, next) {
+    try {
+      const { company_id } = req.query;
+      const summary = await InvoiceModel.getSalesSummary({ company_id });
+      res.json({ success: true, data: summary });
+    } catch (err) {
+      logger.error(`[InvoiceController] Summary error: ${err.message}`);
+      next(err);
+    }
+  }
+
+  /**
    * GET /api/billing/catalog
    * Returns standard IT services list
    */

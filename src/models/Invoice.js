@@ -889,6 +889,101 @@ class InvoiceModel {
 
     return newInvoice;
   }
+
+  /**
+   * Computes sales & billing revenue summary broken down into:
+   * Product Sales Amount, IT Services Amount, Bill Amount, and Quotation Amount.
+   */
+  static async getSalesSummary({ company_id } = {}) {
+    const docs = await this.getAll({ company_id });
+    const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+    let productSalesAmount = 0;
+    let itServicesAmount = 0;
+    let billAmount = 0;
+    let quotationAmount = 0;
+
+    let invoiceCount = 0;
+    let paidInvoiceCount = 0;
+    let quotationCount = 0;
+    let productLineCount = 0;
+    let serviceLineCount = 0;
+
+    for (const doc of docs || []) {
+      const grandTotal = round2(parseFloat(doc.grand_total) || 0);
+      const docType = String(doc.doc_type || '').trim().toLowerCase();
+      const status = String(doc.status || '').trim().toLowerCase();
+
+      if (docType === 'quotation') {
+        quotationCount += 1;
+        quotationAmount += grandTotal;
+        continue;
+      }
+
+      if (status === 'cancelled') continue;
+
+      invoiceCount += 1;
+      if (status === 'paid') paidInvoiceCount += 1;
+      billAmount += grandTotal;
+
+      const items = Array.isArray(doc.items) ? doc.items : [];
+      let productRaw = 0;
+      let serviceRaw = 0;
+
+      for (const it of items) {
+        const isProduct = String(it?.item_type || '').trim().toLowerCase() === 'product';
+        const amt = parseFloat(it?.amount);
+        let lineAmount = 0;
+        if (!Number.isNaN(amt)) {
+          lineAmount = Math.max(0, amt);
+        } else {
+          const rate = Math.max(0, parseFloat(it?.rate) || 0);
+          if (isProduct) {
+            const qty = it?.qty !== undefined && it?.qty !== null && String(it.qty).trim() !== ''
+              ? Math.max(0, parseFloat(it.qty) || 0)
+              : 1;
+            lineAmount = round2(qty * rate);
+          } else {
+            lineAmount = round2(rate);
+          }
+        }
+
+        if (isProduct) {
+          productRaw += lineAmount;
+          productLineCount += 1;
+        } else {
+          serviceRaw += lineAmount;
+          serviceLineCount += 1;
+        }
+      }
+
+      const rawTotal = productRaw + serviceRaw;
+      if (rawTotal > 0) {
+        if (productRaw > 0 && serviceRaw === 0) {
+          productSalesAmount += grandTotal;
+        } else if (serviceRaw > 0 && productRaw === 0) {
+          itServicesAmount += grandTotal;
+        } else {
+          const prodShare = round2((grandTotal * productRaw) / rawTotal);
+          const svcShare = round2(grandTotal - prodShare);
+          productSalesAmount += prodShare;
+          itServicesAmount += svcShare;
+        }
+      }
+    }
+
+    return {
+      productSalesAmount: round2(productSalesAmount),
+      itServicesAmount: round2(itServicesAmount),
+      billAmount: round2(billAmount),
+      quotationAmount: round2(quotationAmount),
+      invoiceCount,
+      paidInvoiceCount,
+      quotationCount,
+      productLineCount,
+      serviceLineCount
+    };
+  }
 }
 
 module.exports = InvoiceModel;

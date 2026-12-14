@@ -7,6 +7,9 @@ const express = require('express');
 const router = express.Router();
 const InvoiceController = require('../controllers/invoiceController');
 
+// Sales & billing revenue breakdown summary
+router.get('/summary', InvoiceController.getSummary);
+
 // Standard IT Services catalog
 router.get('/catalog', InvoiceController.getCatalog);
 
