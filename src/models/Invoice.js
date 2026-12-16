@@ -929,8 +929,11 @@ class InvoiceModel {
   }
 
   /**
-   * Computes sales & billing revenue summary broken down into:
-   * Product Sales Amount, IT Services Amount, Bill Amount, and Quotation Amount.
+   * Computes sales & billing revenue summary broken down into completely separate tracks:
+   * - Total Invoice Value (`billAmount` / `totalInvoiceValue`) from Invoices only
+   * - Total Quotation Value (`quotationAmount` / `totalQuotationValue`) from Quotations only
+   * - Independent Product details & values (`productDetails`, invoiced vs quoted separately)
+   * - Invoice breakdown: `productSalesAmount` & `itServicesAmount`
    */
   static async getSalesSummary({ company_id } = {}) {
     const docs = await this.getAll({ company_id });
@@ -947,79 +950,147 @@ class InvoiceModel {
     let productLineCount = 0;
     let serviceLineCount = 0;
 
+    let invoicedProductValue = 0;
+    let invoicedProductQty = 0;
+    let quotedProductValue = 0;
+    let quotedProductQty = 0;
+    let quotedProductLineCount = 0;
+
+    const productMap = new Map();
+
     for (const doc of docs || []) {
       const grandTotal = round2(parseFloat(doc.grand_total) || 0);
       const docType = String(doc.doc_type || '').trim().toLowerCase();
       const status = String(doc.status || '').trim().toLowerCase();
 
-      if (docType === 'quotation') {
-        quotationCount += 1;
-        quotationAmount += grandTotal;
-        continue;
-      }
-
       if (status === 'cancelled') continue;
 
-      invoiceCount += 1;
-      if (status === 'paid') paidInvoiceCount += 1;
-      billAmount += grandTotal;
-
+      const isQuotation = docType === 'quotation' || docType === 'estimate';
       const items = Array.isArray(doc.items) ? doc.items : [];
+
       let productRaw = 0;
       let serviceRaw = 0;
 
       for (const it of items) {
         const isProduct = String(it?.item_type || '').trim().toLowerCase() === 'product';
         const amt = parseFloat(it?.amount);
+        const qty = isProduct
+          ? (it?.qty !== undefined && it?.qty !== null && String(it.qty).trim() !== ''
+            ? Math.max(0, parseFloat(it.qty) || 0)
+            : 1)
+          : 0;
+        const rate = Math.max(0, parseFloat(it?.rate) || 0);
+
         let lineAmount = 0;
         if (!Number.isNaN(amt)) {
           lineAmount = Math.max(0, amt);
+        } else if (isProduct) {
+          lineAmount = round2(qty * rate);
         } else {
-          const rate = Math.max(0, parseFloat(it?.rate) || 0);
-          if (isProduct) {
-            const qty = it?.qty !== undefined && it?.qty !== null && String(it.qty).trim() !== ''
-              ? Math.max(0, parseFloat(it.qty) || 0)
-              : 1;
-            lineAmount = round2(qty * rate);
-          } else {
-            lineAmount = round2(rate);
-          }
+          lineAmount = round2(rate);
         }
 
         if (isProduct) {
           productRaw += lineAmount;
-          productLineCount += 1;
-        } else {
+
+          const prodName = String(it?.service_title || it?.title || it?.product_name || 'Product').trim() || 'Product';
+          const prodKey = prodName.toLowerCase();
+          if (!productMap.has(prodKey)) {
+            productMap.set(prodKey, {
+              productName: prodName,
+              invoicedQty: 0,
+              invoicedValue: 0,
+              invoiceDocIds: new Set(),
+              quotedQty: 0,
+              quotedValue: 0,
+              quotationDocIds: new Set()
+            });
+          }
+          const entry = productMap.get(prodKey);
+
+          if (isQuotation) {
+            quotedProductLineCount += 1;
+            quotedProductQty += qty;
+            quotedProductValue = round2(quotedProductValue + lineAmount);
+            entry.quotedQty = round2(entry.quotedQty + qty);
+            entry.quotedValue = round2(entry.quotedValue + lineAmount);
+            entry.quotationDocIds.add(doc.id);
+          } else {
+            productLineCount += 1;
+            invoicedProductQty += qty;
+            invoicedProductValue = round2(invoicedProductValue + lineAmount);
+            entry.invoicedQty = round2(entry.invoicedQty + qty);
+            entry.invoicedValue = round2(entry.invoicedValue + lineAmount);
+            entry.invoiceDocIds.add(doc.id);
+          }
+        } else if (!isQuotation) {
           serviceRaw += lineAmount;
           serviceLineCount += 1;
         }
       }
 
+      if (isQuotation) {
+        quotationCount += 1;
+        quotationAmount = round2(quotationAmount + grandTotal);
+        continue;
+      }
+
+      invoiceCount += 1;
+      if (status === 'paid') paidInvoiceCount += 1;
+      billAmount = round2(billAmount + grandTotal);
+
       const rawTotal = productRaw + serviceRaw;
       if (rawTotal > 0) {
         if (productRaw > 0 && serviceRaw === 0) {
-          productSalesAmount += grandTotal;
+          productSalesAmount = round2(productSalesAmount + grandTotal);
         } else if (serviceRaw > 0 && productRaw === 0) {
-          itServicesAmount += grandTotal;
+          itServicesAmount = round2(itServicesAmount + grandTotal);
         } else {
           const prodShare = round2((grandTotal * productRaw) / rawTotal);
           const svcShare = round2(grandTotal - prodShare);
-          productSalesAmount += prodShare;
-          itServicesAmount += svcShare;
+          productSalesAmount = round2(productSalesAmount + prodShare);
+          itServicesAmount = round2(itServicesAmount + svcShare);
         }
       }
     }
+
+    const productDetails = Array.from(productMap.values())
+      .map((entry) => {
+        const totalQty = round2(entry.invoicedQty + entry.quotedQty);
+        const combinedVal = round2(entry.invoicedValue + entry.quotedValue);
+        return {
+          productName: entry.productName,
+          invoicedQty: entry.invoicedQty,
+          invoicedValue: entry.invoicedValue,
+          invoicedDocs: entry.invoiceDocIds.size,
+          quotedQty: entry.quotedQty,
+          quotedValue: entry.quotedValue,
+          quotedDocs: entry.quotationDocIds.size,
+          totalQty,
+          avgUnitPrice: totalQty > 0 ? round2(combinedVal / totalQty) : 0
+        };
+      })
+      .sort((a, b) => (b.invoicedValue + b.quotedValue) - (a.invoicedValue + a.quotedValue));
 
     return {
       productSalesAmount: round2(productSalesAmount),
       itServicesAmount: round2(itServicesAmount),
       billAmount: round2(billAmount),
+      totalInvoiceValue: round2(billAmount),
       quotationAmount: round2(quotationAmount),
+      totalQuotationValue: round2(quotationAmount),
       invoiceCount,
       paidInvoiceCount,
       quotationCount,
       productLineCount,
-      serviceLineCount
+      serviceLineCount,
+      invoicedProductValue: round2(invoicedProductValue),
+      invoicedProductQty: round2(invoicedProductQty),
+      quotedProductValue: round2(quotedProductValue),
+      quotedProductQty: round2(quotedProductQty),
+      quotedProductLineCount,
+      uniqueProductCount: productDetails.length,
+      productDetails
     };
   }
 }
