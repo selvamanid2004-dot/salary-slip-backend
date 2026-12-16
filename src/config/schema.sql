@@ -311,3 +311,61 @@ CREATE TABLE IF NOT EXISTS `vendor_bills` (
   INDEX `idx_vb_vendor_record` (`vendor_record_id`),
   INDEX `idx_vb_bill_date` (`bill_date`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 10. Vehicle Fleet Management Table
+CREATE TABLE IF NOT EXISTS `vehicles` (
+  `id` INT AUTO_INCREMENT PRIMARY KEY,
+  `vehicle_number` VARCHAR(60) NOT NULL UNIQUE,
+  `vehicle_name` VARCHAR(150) NOT NULL,
+  `vehicle_type` VARCHAR(60) DEFAULT 'Car',
+  `brand` VARCHAR(100) DEFAULT '',
+  `model` VARCHAR(100) DEFAULT '',
+  `manufacture_year` SMALLINT DEFAULT NULL,
+  `color` VARCHAR(50) DEFAULT '',
+  `fuel_type` VARCHAR(40) DEFAULT 'Diesel',
+  `status` ENUM('Available', 'In Use', 'Under Service', 'Inactive') DEFAULT 'Available',
+  `company_id` INT DEFAULT NULL,
+  `registration_number` VARCHAR(60) DEFAULT '',
+  `registration_date` VARCHAR(20) DEFAULT '',
+  `registration_valid_upto` VARCHAR(20) DEFAULT '',
+  `owner_name` VARCHAR(150) DEFAULT '',
+  `rto_location` VARCHAR(150) DEFAULT '',
+  `chassis_number` VARCHAR(100) DEFAULT '',
+  `engine_number` VARCHAR(100) DEFAULT '',
+  `seating_capacity` VARCHAR(20) DEFAULT '',
+  `assigned_driver` VARCHAR(150) DEFAULT '',
+  `driver_phone` VARCHAR(40) DEFAULT '',
+  `last_service_date` VARCHAR(20) DEFAULT '',
+  `next_service_due_date` VARCHAR(20) DEFAULT '',
+  `current_odometer` VARCHAR(40) DEFAULT '',
+  `next_service_odometer` VARCHAR(40) DEFAULT '',
+  `service_center` VARCHAR(150) DEFAULT '',
+  `service_notes` TEXT DEFAULT NULL,
+  `insurance_provider` VARCHAR(150) DEFAULT '',
+  `insurance_policy_number` VARCHAR(100) DEFAULT '',
+  `insurance_type` VARCHAR(60) DEFAULT 'Comprehensive',
+  `insurance_start_date` VARCHAR(20) DEFAULT '',
+  `insurance_expiry_date` VARCHAR(20) DEFAULT '',
+  `insurance_premium` DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+  `insurance_notes` TEXT DEFAULT NULL,
+  `reminder_days_before` INT NOT NULL DEFAULT 30,
+  `notes` TEXT DEFAULT NULL,
+  `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX `idx_vehicle_status` (`status`),
+  INDEX `idx_vehicle_service_due` (`next_service_due_date`),
+  INDEX `idx_vehicle_ins_expiry` (`insurance_expiry_date`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 11. Vehicle Uploaded Images Table (Persistent Gallery Storage)
+CREATE TABLE IF NOT EXISTS `vehicle_images` (
+  `id` INT AUTO_INCREMENT PRIMARY KEY,
+  `vehicle_id` INT NOT NULL,
+  `file_name` VARCHAR(255) NOT NULL,
+  `mime_type` VARCHAR(100) NOT NULL,
+  `file_size` INT NOT NULL DEFAULT 0,
+  `is_primary` TINYINT(1) NOT NULL DEFAULT 0,
+  `image_data` LONGTEXT NOT NULL,
+  `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX `idx_vi_vehicle_id` (`vehicle_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

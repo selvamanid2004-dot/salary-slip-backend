@@ -418,6 +418,88 @@ let companyBrandingColsChecked = false;
 let invoiceBrandingColsChecked = false;
 let invoiceAdditionalChargesColsChecked = false;
 let multiCompanyColsChecked = false;
+let vehicleTablesChecked = false;
+
+/**
+ * Ensures vehicles and vehicle_images tables exist cleanly.
+ */
+async function ensureVehicleTables() {
+  if (vehicleTablesChecked) return;
+  const dbStatus = require('./database').getDbStatus();
+  if (!dbStatus.isMySQL) return;
+
+  try {
+    await query(`CREATE TABLE IF NOT EXISTS \`vehicles\` (
+      \`id\` INT AUTO_INCREMENT PRIMARY KEY,
+      \`vehicle_number\` VARCHAR(60) NOT NULL UNIQUE,
+      \`vehicle_name\` VARCHAR(150) NOT NULL,
+      \`vehicle_type\` VARCHAR(60) DEFAULT 'Car',
+      \`brand\` VARCHAR(100) DEFAULT '',
+      \`model\` VARCHAR(100) DEFAULT '',
+      \`manufacture_year\` SMALLINT DEFAULT NULL,
+      \`color\` VARCHAR(50) DEFAULT '',
+      \`fuel_type\` VARCHAR(40) DEFAULT 'Diesel',
+      \`status\` ENUM('Available', 'In Use', 'Under Service', 'Inactive') DEFAULT 'Available',
+      \`company_id\` INT DEFAULT NULL,
+      \`registration_number\` VARCHAR(60) DEFAULT '',
+      \`registration_date\` VARCHAR(20) DEFAULT '',
+      \`registration_valid_upto\` VARCHAR(20) DEFAULT '',
+      \`owner_name\` VARCHAR(150) DEFAULT '',
+      \`rto_location\` VARCHAR(150) DEFAULT '',
+      \`chassis_number\` VARCHAR(100) DEFAULT '',
+      \`engine_number\` VARCHAR(100) DEFAULT '',
+      \`seating_capacity\` VARCHAR(20) DEFAULT '',
+      \`assigned_driver\` VARCHAR(150) DEFAULT '',
+      \`driver_phone\` VARCHAR(40) DEFAULT '',
+      \`last_service_date\` VARCHAR(20) DEFAULT '',
+      \`next_service_due_date\` VARCHAR(20) DEFAULT '',
+      \`current_odometer\` VARCHAR(40) DEFAULT '',
+      \`next_service_odometer\` VARCHAR(40) DEFAULT '',
+      \`service_center\` VARCHAR(150) DEFAULT '',
+      \`service_notes\` TEXT DEFAULT NULL,
+      \`insurance_provider\` VARCHAR(150) DEFAULT '',
+      \`insurance_policy_number\` VARCHAR(100) DEFAULT '',
+      \`insurance_type\` VARCHAR(60) DEFAULT 'Comprehensive',
+      \`insurance_start_date\` VARCHAR(20) DEFAULT '',
+      \`insurance_expiry_date\` VARCHAR(20) DEFAULT '',
+      \`insurance_premium\` DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+      \`insurance_notes\` TEXT DEFAULT NULL,
+      \`reminder_days_before\` INT NOT NULL DEFAULT 30,
+      \`notes\` TEXT DEFAULT NULL,
+      \`created_at\` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      \`updated_at\` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX \`idx_vehicle_status\` (\`status\`),
+      INDEX \`idx_vehicle_service_due\` (\`next_service_due_date\`),
+      INDEX \`idx_vehicle_ins_expiry\` (\`insurance_expiry_date\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+
+    await query(`CREATE TABLE IF NOT EXISTS \`vehicle_images\` (
+      \`id\` INT AUTO_INCREMENT PRIMARY KEY,
+      \`vehicle_id\` INT NOT NULL,
+      \`file_name\` VARCHAR(255) NOT NULL,
+      \`mime_type\` VARCHAR(100) NOT NULL,
+      \`file_size\` INT NOT NULL DEFAULT 0,
+      \`is_primary\` TINYINT(1) NOT NULL DEFAULT 0,
+      \`image_data\` LONGTEXT NOT NULL,
+      \`created_at\` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      INDEX \`idx_vi_vehicle_id\` (\`vehicle_id\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+
+    const [vCheck, viCheck] = await Promise.all([
+      query('SHOW TABLES LIKE "vehicles"'),
+      query('SHOW TABLES LIKE "vehicle_images"')
+    ]);
+    if (!vCheck?.length || !viCheck?.length) {
+      throw new Error('Vehicle tables verification failed.');
+    }
+
+    vehicleTablesChecked = true;
+    logger.info('[MySQL] Verified vehicles and vehicle_images tables.');
+  } catch (err) {
+    vehicleTablesChecked = false;
+    logger.warn(`[MySQL] ensureVehicleTables check failed: ${err.message}`);
+  }
+}
 
 /**
  * Helper to ensure a list of [columnName, columnDef] pairs exist on a MySQL/TiDB table.
@@ -985,6 +1067,8 @@ async function _runInitializeDatabase() {
     inMemoryStore.invoices = [];
     inMemoryStore.vendor_payment_records = [];
     inMemoryStore.vendor_bills = [];
+    inMemoryStore.vehicles = [];
+    inMemoryStore.vehicle_images = [];
     inMemorySeeded = true;
   }
 
@@ -1117,6 +1201,14 @@ async function _runInitializeDatabase() {
         }
       } else {
         multiCompanyColsChecked = true;
+      }
+      if (!(await isMetaSet('vehicle_module_v1'))) {
+        await ensureVehicleTables();
+        if (vehicleTablesChecked) {
+          await setMeta('vehicle_module_v1', 'true');
+        }
+      } else {
+        vehicleTablesChecked = true;
       }
       logger.info('[MySQL] Schema already initialized. Instant startup completed.');
       mysqlInitialized = true;
@@ -1312,6 +1404,10 @@ async function _runInitializeDatabase() {
     if (multiCompanyColsChecked) {
       await setMeta('multi_company_module_v1', 'true');
     }
+    await ensureVehicleTables();
+    if (vehicleTablesChecked) {
+      await setMeta('vehicle_module_v1', 'true');
+    }
     mysqlInitialized = true;
     return true;
 
@@ -1335,6 +1431,7 @@ module.exports = {
   ensureVendorTables,
   ensureCompanyAddressColumns,
   ensureMultiCompanyColumns,
+  ensureVehicleTables,
   seedCompany,
   seedEmployees,
   seedPayrolls,

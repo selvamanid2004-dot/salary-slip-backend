@@ -27,6 +27,7 @@ const employeeRoutes = require('./routes/employeeRoutes');
 const payrollRoutes = require('./routes/payrollRoutes');
 const invoiceRoutes = require('./routes/invoiceRoutes');
 const vendorRoutes = require('./routes/vendorRoutes');
+const vehicleRoutes = require('./routes/vehicleRoutes');
 const paymentRoutes = require('./routes/paymentRoutes');
 const { requireAuth } = require('./middleware/authMiddleware');
 
@@ -103,6 +104,7 @@ app.use('/api/employees', requireAuth, employeeRoutes);
 app.use('/api/payroll', requireAuth, payrollRoutes);
 app.use('/api/billing', requireAuth, invoiceRoutes);
 app.use('/api/vendors', requireAuth, vendorRoutes);
+app.use('/api/vehicles', requireAuth, vehicleRoutes);
 app.use('/api/payments', paymentRoutes); // Razorpay order creation, verification & webhooks
 
 // Production Static Serving: Serve compiled React SPA if in production

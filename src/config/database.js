@@ -30,7 +30,10 @@ const inMemoryStore = {
   payrolls: [],
   admin_auth: [],
   invoices: [],
-  vendor_payment_records: []
+  vendor_payment_records: [],
+  vendor_bills: [],
+  vehicles: [],
+  vehicle_images: []
 };
 
 function sanitizeDbError(err) {
