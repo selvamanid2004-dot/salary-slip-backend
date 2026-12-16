@@ -421,6 +421,7 @@ let invoiceAdditionalChargesColsChecked = false;
 let multiCompanyColsChecked = false;
 let vehicleTablesChecked = false;
 let companyNumberingIpoChecked = false;
+let employeeOccasionColsChecked = false;
 
 function derivePrefixForMigration(name = '') {
   const clean = String(name || '').trim();
@@ -617,6 +618,36 @@ async function ensureTableColumns(tableName, columnDefs) {
   }
 
   return addedCount;
+}
+
+/**
+ * Ensures date_of_birth and wedding_anniversary columns exist on the employees table.
+ */
+async function ensureEmployeeOccasionColumns() {
+  if (employeeOccasionColsChecked) return;
+  const dbStatus = require('./database').getDbStatus();
+  if (!dbStatus.isMySQL) return;
+
+  try {
+    await ensureTableColumns('employees', [
+      ['date_of_birth', 'DATE DEFAULT NULL'],
+      ['wedding_anniversary', 'DATE DEFAULT NULL']
+    ]);
+
+    const [dobCol, annivCol] = await Promise.all([
+      query('SHOW COLUMNS FROM `employees` LIKE "date_of_birth"'),
+      query('SHOW COLUMNS FROM `employees` LIKE "wedding_anniversary"')
+    ]);
+    if (!dobCol?.length || !annivCol?.length) {
+      throw new Error('Employee occasion columns verification failed.');
+    }
+
+    employeeOccasionColsChecked = true;
+    logger.info('[MySQL] Verified date_of_birth and wedding_anniversary columns on employees table.');
+  } catch (err) {
+    employeeOccasionColsChecked = false;
+    logger.warn(`[MySQL] ensureEmployeeOccasionColumns check failed: ${err.message}`);
+  }
 }
 
 /**
@@ -1316,6 +1347,14 @@ async function _runInitializeDatabase() {
       } else {
         companyNumberingIpoChecked = true;
       }
+      if (!(await isMetaSet('employee_occasion_cols_v1'))) {
+        await ensureEmployeeOccasionColumns();
+        if (employeeOccasionColsChecked) {
+          await setMeta('employee_occasion_cols_v1', 'true');
+        }
+      } else {
+        employeeOccasionColsChecked = true;
+      }
       logger.info('[MySQL] Schema already initialized. Instant startup completed.');
       mysqlInitialized = true;
       return true;
@@ -1518,6 +1557,10 @@ async function _runInitializeDatabase() {
     if (companyNumberingIpoChecked) {
       await setMeta('company_numbering_ipo_v1', 'true');
     }
+    await ensureEmployeeOccasionColumns();
+    if (employeeOccasionColsChecked) {
+      await setMeta('employee_occasion_cols_v1', 'true');
+    }
     mysqlInitialized = true;
     return true;
 
@@ -1543,6 +1586,7 @@ module.exports = {
   ensureMultiCompanyColumns,
   ensureVehicleTables,
   ensureCompanyPrefixesAndIpo,
+  ensureEmployeeOccasionColumns,
   seedCompany,
   seedEmployees,
   seedPayrolls,

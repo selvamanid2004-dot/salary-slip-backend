@@ -14,6 +14,27 @@
 
 const { query, inMemoryStore, getDbStatus } = require('../config/database');
 
+/**
+ * Coerces a Date instance or date string to YYYY-MM-DD (or null when empty/invalid).
+ */
+function normalizeDateOnly(val) {
+  if (val === undefined || val === null) return null;
+  if (val instanceof Date) {
+    if (isNaN(val.getTime())) return null;
+    const y = val.getFullYear();
+    const m = String(val.getMonth() + 1).padStart(2, '0');
+    const d = String(val.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  const str = String(val).trim();
+  if (!str) return null;
+  const isoMatch = /^(\d{4}-\d{2}-\d{2})/.exec(str);
+  if (isoMatch) return isoMatch[1];
+  const parsed = new Date(str);
+  if (isNaN(parsed.getTime())) return null;
+  return `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`;
+}
+
 function normalizeEmployee(emp) {
   if (!emp) return null;
   const employee_name = emp.employee_name || `${emp.first_name || ''} ${emp.last_name || ''}`.trim() || 'Employee';
@@ -23,6 +44,8 @@ function normalizeEmployee(emp) {
   const hra = Number(emp.hra !== undefined ? emp.hra : emp.rent_allowance) || 0;
   const conveyance_allowance = Number(emp.conveyance_allowance !== undefined ? emp.conveyance_allowance : emp.medical_allowance) || 0;
   const total_salary = basic_salary + hra + conveyance_allowance;
+  const date_of_birth = normalizeDateOnly(emp.date_of_birth);
+  const wedding_anniversary = normalizeDateOnly(emp.wedding_anniversary);
 
   return {
     ...emp,
@@ -32,6 +55,8 @@ function normalizeEmployee(emp) {
     role,
     designation: role,
     department,
+    date_of_birth,
+    wedding_anniversary,
     basic_salary,
     hra,
     rent_allowance: hra,
@@ -124,6 +149,8 @@ class EmployeeModel {
     const basic_salary = Number(data.basic_salary) || 0;
     const hra = Number(data.hra !== undefined ? data.hra : data.rent_allowance) || 0;
     const conveyance_allowance = Number(data.conveyance_allowance !== undefined ? data.conveyance_allowance : data.medical_allowance) || 0;
+    const date_of_birth = normalizeDateOnly(data.date_of_birth);
+    const wedding_anniversary = normalizeDateOnly(data.wedding_anniversary);
 
     const firstName = employee_name.split(' ')[0] || employee_name;
     const lastName = employee_name.split(' ').slice(1).join(' ') || '';
@@ -140,6 +167,8 @@ class EmployeeModel {
         first_name: firstName,
         last_name: lastName,
         date_of_joining: data.date_of_joining,
+        date_of_birth,
+        wedding_anniversary,
         role,
         designation: role,
         department,
@@ -159,8 +188,9 @@ class EmployeeModel {
     const sql = `
       INSERT INTO \`employees\` (
         employee_code, first_name, last_name, email, designation, department,
-        date_of_joining, basic_salary, hra, conveyance_allowance
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        date_of_joining, date_of_birth, wedding_anniversary,
+        basic_salary, hra, conveyance_allowance
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
 
     const dummyEmail = `${data.employee_code.toLowerCase()}@company.local`;
@@ -173,6 +203,8 @@ class EmployeeModel {
       role,
       department,
       data.date_of_joining,
+      date_of_birth,
+      wedding_anniversary,
       basic_salary,
       hra,
       conveyance_allowance
@@ -196,6 +228,8 @@ class EmployeeModel {
     const hra = data.hra !== undefined ? Number(data.hra) : (data.rent_allowance !== undefined ? Number(data.rent_allowance) : existing.hra);
     const conveyance_allowance = data.conveyance_allowance !== undefined ? Number(data.conveyance_allowance) : (data.medical_allowance !== undefined ? Number(data.medical_allowance) : existing.conveyance_allowance);
     const date_of_joining = data.date_of_joining !== undefined ? data.date_of_joining : existing.date_of_joining;
+    const date_of_birth = data.date_of_birth !== undefined ? normalizeDateOnly(data.date_of_birth) : normalizeDateOnly(existing.date_of_birth);
+    const wedding_anniversary = data.wedding_anniversary !== undefined ? normalizeDateOnly(data.wedding_anniversary) : normalizeDateOnly(existing.wedding_anniversary);
 
     const firstName = employee_name.split(' ')[0] || employee_name;
     const lastName = employee_name.split(' ').slice(1).join(' ') || '';
@@ -207,6 +241,8 @@ class EmployeeModel {
         first_name: firstName,
         last_name: lastName,
         date_of_joining,
+        date_of_birth,
+        wedding_anniversary,
         role,
         designation: role,
         department,
@@ -224,7 +260,8 @@ class EmployeeModel {
     const sql = `
       UPDATE \`employees\` SET
         employee_code = ?, first_name = ?, last_name = ?, designation = ?, department = ?,
-        date_of_joining = ?, basic_salary = ?, hra = ?, conveyance_allowance = ?
+        date_of_joining = ?, date_of_birth = ?, wedding_anniversary = ?,
+        basic_salary = ?, hra = ?, conveyance_allowance = ?
       WHERE id = ?
     `;
 
@@ -235,6 +272,8 @@ class EmployeeModel {
       role,
       department,
       date_of_joining,
+      date_of_birth,
+      wedding_anniversary,
       basic_salary,
       hra,
       conveyance_allowance,

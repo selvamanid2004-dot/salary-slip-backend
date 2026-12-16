@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS `employees` (
   `email` VARCHAR(150) NOT NULL UNIQUE,
   `phone` VARCHAR(30) DEFAULT '',
   `date_of_birth` DATE DEFAULT NULL,
+  `wedding_anniversary` DATE DEFAULT NULL,
   `gender` ENUM('Male', 'Female', 'Other') DEFAULT 'Male',
   `designation` VARCHAR(100) NOT NULL,
   `department` VARCHAR(100) NOT NULL,
