@@ -5,6 +5,28 @@
 
 const { query, inMemoryStore, getDbStatus } = require('../config/database');
 
+function resolveDocPrefix(companyName = '', explicitPrefix = '') {
+  const cleanedExplicit = String(explicitPrefix || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9-]/g, '')
+    .slice(0, 12);
+  if (cleanedExplicit) return cleanedExplicit;
+
+  const clean = String(companyName || '').trim();
+  if (/^applepro/i.test(clean)) return 'AP';
+  if (/^easy\s*meet/i.test(clean)) return 'EM';
+  if (/^the\s+sanjay\s+mart/i.test(clean) || /sanjay\s+mart/i.test(clean)) return 'TSM';
+  if (/^ipo(\b|$)/i.test(clean)) return 'IPO';
+
+  const words = clean.toUpperCase().replace(/[^A-Z0-9\s]/g, ' ').trim().split(/\s+/).filter(Boolean);
+  if (words.length === 1 && words[0].length <= 6) return words[0];
+  const filtered = words.filter(w => !['THE', 'PVT', 'LTD', 'PRIVATE', 'LIMITED', 'LLP', 'INC', 'CO', 'COMPANY'].includes(w));
+  const target = filtered.length > 0 ? filtered : words;
+  if (target.length === 1) return target[0].slice(0, 3) || 'DOC';
+  return target.map(w => w[0]).join('').slice(0, 4) || 'DOC';
+}
+
 function normalizeCompanyRow(company) {
   if (!company) return null;
   const legacyAddr = [
@@ -21,6 +43,7 @@ function normalizeCompanyRow(company) {
     ...company,
     id: Number(company.id),
     is_default: Number(company.is_default) === 1 ? 1 : 0,
+    doc_number_prefix: resolveDocPrefix(company.company_name, company.doc_number_prefix),
     registered_address: regAddr,
     corporate_address: corpAddr,
     address: regAddr,
@@ -33,6 +56,10 @@ function normalizeCompanyRow(company) {
 }
 
 class CompanyModel {
+  static resolveDocPrefix(companyName, explicitPrefix) {
+    return resolveDocPrefix(companyName, explicitPrefix);
+  }
+
   static normalize(company) {
     return normalizeCompanyRow(company);
   }
@@ -107,6 +134,7 @@ class CompanyModel {
     const corpAddress = String(data.corporate_address ?? '').trim();
     const line1Safe = String(data.address_line1 ?? regAddress).substring(0, 255);
     const phoneVal = String(data.phone ?? data.mobile_number ?? '').trim();
+    const docPrefix = resolveDocPrefix(companyName, data.doc_number_prefix);
 
     const existingList = await this.getAll();
     const shouldBeDefault = data.is_default === true || Number(data.is_default) === 1 || existingList.length === 0;
@@ -151,6 +179,7 @@ class CompanyModel {
         bank_branch: data.bank_branch || '',
         bank_account_holder: data.bank_account_holder || companyName,
         bank_upi_id: data.bank_upi_id || '',
+        doc_number_prefix: docPrefix,
         is_default: shouldBeDefault ? 1 : 0
       };
       inMemoryStore.company_profile.push(newCompany);
@@ -167,8 +196,8 @@ class CompanyModel {
         country, email, phone, website, pan_number, gst_number, currency_symbol, currency_code,
         authorized_signatory_name, authorized_signatory_title, logo_url, stamp_url, signature_url,
         bank_name, bank_account_no, bank_ifsc_code, bank_branch, bank_account_holder, bank_upi_id,
-        registered_address, corporate_address, is_default
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        registered_address, corporate_address, doc_number_prefix, is_default
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
     const res = await query(insertSql, [
       companyName, data.tagline || '', line1Safe, data.address_line2 || '',
@@ -182,7 +211,7 @@ class CompanyModel {
       data.signature_url || '',
       data.bank_name || '', data.bank_account_no || '', data.bank_ifsc_code || '',
       data.bank_branch || '', data.bank_account_holder || companyName, data.bank_upi_id || '',
-      regAddress, corpAddress, shouldBeDefault ? 1 : 0
+      regAddress, corpAddress, docPrefix, shouldBeDefault ? 1 : 0
     ]);
 
     return this.getById(res.insertId);
@@ -211,6 +240,10 @@ class CompanyModel {
       ? String(data.phone || '')
       : (data.mobile_number !== undefined ? String(data.mobile_number || '') : existing.phone);
     const makeDefault = data.is_default === true || Number(data.is_default) === 1;
+    const updatedName = data.company_name !== undefined ? data.company_name : existing.company_name;
+    const docPrefix = data.doc_number_prefix !== undefined
+      ? resolveDocPrefix(updatedName, data.doc_number_prefix)
+      : (existing.doc_number_prefix || resolveDocPrefix(updatedName));
 
     const isMock = !getDbStatus().isMySQL;
     if (isMock) {
@@ -229,6 +262,7 @@ class CompanyModel {
         corporate_address: corpAddress,
         phone: phoneVal,
         mobile_number: phoneVal,
+        doc_number_prefix: docPrefix,
         is_default: makeDefault ? 1 : existing.is_default
       };
       return normalizeCompanyRow(list[idx]);
@@ -247,12 +281,12 @@ class CompanyModel {
         authorized_signatory_title = ?, logo_url = ?, stamp_url = ?, signature_url = ?,
         bank_name = ?, bank_account_no = ?, bank_ifsc_code = ?, bank_branch = ?,
         bank_account_holder = ?, bank_upi_id = ?,
-        registered_address = ?, corporate_address = ?, is_default = ?
+        registered_address = ?, corporate_address = ?, doc_number_prefix = ?, is_default = ?
       WHERE id = ?
     `;
 
     await query(updateSql, [
-      data.company_name !== undefined ? data.company_name : existing.company_name,
+      updatedName,
       data.tagline !== undefined ? data.tagline : existing.tagline,
       line1Safe,
       data.address_line2 !== undefined ? data.address_line2 : (data.registered_address !== undefined ? '' : existing.address_line2),
@@ -280,6 +314,7 @@ class CompanyModel {
       data.bank_upi_id !== undefined ? data.bank_upi_id : (existing.bank_upi_id || ''),
       regAddress,
       corpAddress,
+      docPrefix,
       makeDefault ? 1 : existing.is_default,
       existing.id
     ]);

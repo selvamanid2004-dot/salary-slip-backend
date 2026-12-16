@@ -48,6 +48,7 @@ const seedCompany = {
   bank_branch: 'Cyber City DLF Phase 2, Gurugram',
   bank_account_holder: 'Apex Global Technologies Ltd.',
   bank_upi_id: 'apexglobal@icici',
+  doc_number_prefix: 'AP',
   is_default: 1
 };
 
@@ -419,6 +420,103 @@ let invoiceBrandingColsChecked = false;
 let invoiceAdditionalChargesColsChecked = false;
 let multiCompanyColsChecked = false;
 let vehicleTablesChecked = false;
+let companyNumberingIpoChecked = false;
+
+function derivePrefixForMigration(name = '') {
+  const clean = String(name || '').trim();
+  if (/^applepro/i.test(clean)) return 'AP';
+  if (/^easy\s*meet/i.test(clean)) return 'EM';
+  if (/^the\s+sanjay\s+mart/i.test(clean) || /sanjay\s+mart/i.test(clean)) return 'TSM';
+  if (/^ipo(\b|$)/i.test(clean)) return 'IPO';
+  const words = clean.toUpperCase().replace(/[^A-Z0-9\s]/g, ' ').trim().split(/\s+/).filter(Boolean);
+  if (words.length === 1 && words[0].length <= 6) return words[0];
+  const filtered = words.filter(w => !['THE', 'PVT', 'LTD', 'PRIVATE', 'LIMITED', 'LLP', 'INC', 'CO', 'COMPANY'].includes(w));
+  const target = filtered.length > 0 ? filtered : words;
+  if (target.length === 1) return target[0].slice(0, 3) || 'DOC';
+  return target.map(w => w[0]).join('').slice(0, 4) || 'DOC';
+}
+
+/**
+ * Ensures per-company document prefixes exist, ensures the IPO company profile exists,
+ * and migrates invoices unique key to (company_id, doc_type, doc_number).
+ */
+async function ensureCompanyPrefixesAndIpo() {
+  if (companyNumberingIpoChecked) return;
+  const dbStatus = require('./database').getDbStatus();
+  if (!dbStatus.isMySQL) return;
+
+  try {
+    const addedPrefix = await ensureTableColumns('company_profile', [
+      ['doc_number_prefix', "VARCHAR(20) DEFAULT ''"]
+    ]);
+    if (addedPrefix > 0) {
+      logger.info('[MySQL] Added doc_number_prefix column to company_profile.');
+    }
+
+    const existingCompanies = await query('SELECT id, company_name, doc_number_prefix, is_default FROM `company_profile` ORDER BY id ASC');
+    for (const c of existingCompanies || []) {
+      const currentPrefix = String(c.doc_number_prefix || '').trim();
+      if (!currentPrefix) {
+        const derived = Number(c.id) === 1 ? 'AP' : derivePrefixForMigration(c.company_name);
+        await query('UPDATE `company_profile` SET `doc_number_prefix` = ? WHERE `id` = ?', [derived, c.id]);
+      }
+    }
+
+    // Create the IPO company profile separately if it does not yet exist
+    const ipoExisting = await query(
+      "SELECT id FROM `company_profile` WHERE LOWER(TRIM(company_name)) = 'ipo' OR LOWER(TRIM(doc_number_prefix)) = 'ipo' LIMIT 1"
+    );
+    if (!ipoExisting || ipoExisting.length === 0) {
+      await query(
+        `INSERT INTO \`company_profile\` (
+          company_name, tagline, address_line1, address_line2, registered_address, corporate_address,
+          city, state, postal_code, country, email, phone, website, pan_number, gst_number,
+          currency_symbol, currency_code, authorized_signatory_name, authorized_signatory_title,
+          bank_account_holder, doc_number_prefix, is_default
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          'IPO', '', '', '', '', '', '', '', '', 'India', '', '', '', '', '',
+          '₹', 'INR', 'Authorized Signatory', 'Authorized Signatory',
+          'IPO', 'IPO', 0
+        ]
+      );
+      logger.info('[MySQL] Created separate "IPO" company profile with unique prefix "IPO".');
+    }
+
+    // Switch unique index on invoices from global (doc_type, doc_number) to per-company (company_id, doc_type, doc_number)
+    const indexes = await query('SHOW INDEX FROM `invoices`');
+    const indexNames = new Set((indexes || []).map(i => i.Key_name));
+    if (indexNames.has('uniq_doc_type_number')) {
+      try {
+        await query('ALTER TABLE `invoices` DROP INDEX `uniq_doc_type_number`');
+        logger.info('[MySQL] Dropped legacy global uniq_doc_type_number index on invoices.');
+      } catch (dropErr) {
+        logger.warn(`[MySQL] Note dropping uniq_doc_type_number: ${dropErr.message}`);
+      }
+    }
+    const refreshedIndexes = await query('SHOW INDEX FROM `invoices`');
+    const refreshedNames = new Set((refreshedIndexes || []).map(i => i.Key_name));
+    if (!refreshedNames.has('uniq_company_doc_type_number')) {
+      try {
+        await query('ALTER TABLE `invoices` ADD UNIQUE KEY `uniq_company_doc_type_number` (`company_id`, `doc_type`, `doc_number`)');
+        logger.info('[MySQL] Added per-company unique index uniq_company_doc_type_number (company_id, doc_type, doc_number).');
+      } catch (idxErr) {
+        logger.warn(`[MySQL] Note adding uniq_company_doc_type_number: ${idxErr.message}`);
+      }
+    }
+
+    const prefixCol = await query('SHOW COLUMNS FROM `company_profile` LIKE "doc_number_prefix"');
+    if (!prefixCol?.length) {
+      throw new Error('doc_number_prefix verification failed.');
+    }
+
+    companyNumberingIpoChecked = true;
+    logger.info('[MySQL] Verified per-company numbering prefixes and IPO company setup.');
+  } catch (err) {
+    companyNumberingIpoChecked = false;
+    logger.warn(`[MySQL] ensureCompanyPrefixesAndIpo check failed: ${err.message}`);
+  }
+}
 
 /**
  * Ensures vehicles and vehicle_images tables exist cleanly.
@@ -1210,6 +1308,14 @@ async function _runInitializeDatabase() {
       } else {
         vehicleTablesChecked = true;
       }
+      if (!(await isMetaSet('company_numbering_ipo_v1'))) {
+        await ensureCompanyPrefixesAndIpo();
+        if (companyNumberingIpoChecked) {
+          await setMeta('company_numbering_ipo_v1', 'true');
+        }
+      } else {
+        companyNumberingIpoChecked = true;
+      }
       logger.info('[MySQL] Schema already initialized. Instant startup completed.');
       mysqlInitialized = true;
       return true;
@@ -1408,6 +1514,10 @@ async function _runInitializeDatabase() {
     if (vehicleTablesChecked) {
       await setMeta('vehicle_module_v1', 'true');
     }
+    await ensureCompanyPrefixesAndIpo();
+    if (companyNumberingIpoChecked) {
+      await setMeta('company_numbering_ipo_v1', 'true');
+    }
     mysqlInitialized = true;
     return true;
 
@@ -1432,6 +1542,7 @@ module.exports = {
   ensureCompanyAddressColumns,
   ensureMultiCompanyColumns,
   ensureVehicleTables,
+  ensureCompanyPrefixesAndIpo,
   seedCompany,
   seedEmployees,
   seedPayrolls,

@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS `company_profile` (
   `bank_branch` VARCHAR(100) DEFAULT '',
   `bank_account_holder` VARCHAR(150) DEFAULT '',
   `bank_upi_id` VARCHAR(100) DEFAULT '',
+  `doc_number_prefix` VARCHAR(20) DEFAULT '',
   `is_default` TINYINT(1) NOT NULL DEFAULT 0,
   `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -225,7 +226,7 @@ CREATE TABLE IF NOT EXISTS `invoices` (
   `payment_method` VARCHAR(100) DEFAULT NULL,
   `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  UNIQUE KEY `uniq_doc_type_number` (`doc_type`, `doc_number`),
+  UNIQUE KEY `uniq_company_doc_type_number` (`company_id`, `doc_type`, `doc_number`),
   UNIQUE KEY `uniq_payment_id` (`payment_id`),
   UNIQUE KEY `uniq_payment_link_id` (`payment_link_id`),
   INDEX `idx_order_id` (`order_id`),

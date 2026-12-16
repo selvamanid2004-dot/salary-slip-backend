@@ -107,13 +107,14 @@ function normalizeRetrievedDocument(doc) {
 
 function parseDocNumberParts(docNumber) {
   const clean = String(docNumber || '').trim();
-  const apMatch = clean.match(/^AP\/(\d{4})-(\d{4})\/(\d+)$/i);
+  const apMatch = clean.match(/^([A-Z0-9-]+)\/(\d{4})-(\d{4})\/(\d+)$/i);
   if (apMatch) {
     return {
       isStandard: true,
-      fyStart: parseInt(apMatch[1], 10) || 0,
-      fyEnd: parseInt(apMatch[2], 10) || 0,
-      seq: parseInt(apMatch[3], 10) || 0,
+      prefix: apMatch[1].toUpperCase(),
+      fyStart: parseInt(apMatch[2], 10) || 0,
+      fyEnd: parseInt(apMatch[3], 10) || 0,
+      seq: parseInt(apMatch[4], 10) || 0,
       raw: clean
     };
   }
@@ -151,17 +152,22 @@ class InvoiceModel {
   }
   /**
    * Computes the lowest available sequential document number starting from 001
-   * for a given doc_type and Indian Financial Year (April to March).
+   * independently per company_id, doc_type, and Indian Financial Year (April to March).
    */
-  static findNextAvailableNumberFromRows(docType, dateInput, rows) {
+  static findNextAvailableNumberFromRows(docType, dateInput, rows, docPrefix = 'AP', companyId = null) {
     const normalizedType = docType === 'quotation' ? 'quotation' : 'invoice';
+    const cleanCode = String(docPrefix || 'AP').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '') || 'AP';
     const fy = getIndianFinancialYear(dateInput);
-    const prefix = `AP/${fy}/`;
+    const prefix = `${cleanCode}/${fy}/`;
+    const escapedCode = cleanCode.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const escapedFy = fy.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const matchRegex = new RegExp(`^AP/${escapedFy}/(\\d+)$`, 'i');
+    const matchRegex = new RegExp(`^${escapedCode}/${escapedFy}/(\\d+)$`, 'i');
 
     const usedNumbers = new Set();
     for (const row of rows || []) {
+      if (companyId !== null && companyId !== undefined && Number(row.company_id) !== Number(companyId)) {
+        continue;
+      }
       if (row.doc_type === normalizedType && row.doc_number) {
         const m = String(row.doc_number).trim().match(matchRegex);
         if (m) {
@@ -182,21 +188,21 @@ class InvoiceModel {
 
   /**
    * Generates a unique reassignment number for an existing record when another
-   * record is manually edited to take its number, preserving every record and
-   * keeping earlier gaps (e.g. 002) free for automatic sequential numbering.
+   * record of the same company is manually edited to take its number.
    */
-  static findReassignmentNumber(targetDocNumber, usedLowerSet, fallbackIssueDate) {
+  static findReassignmentNumber(targetDocNumber, usedLowerSet, fallbackIssueDate, fallbackPrefix = 'AP') {
     const cleanTarget = String(targetDocNumber || '').trim();
-    const apMatch = cleanTarget.match(/^AP\/(\d{4}-\d{4})\/(\d+)$/i);
+    const apMatch = cleanTarget.match(/^([A-Z0-9-]+)\/(\d{4}-\d{4})\/(\d+)$/i);
     if (apMatch) {
-      const fy = apMatch[1];
-      const targetSeq = Math.max(0, parseInt(apMatch[2], 10) || 0);
-      const padLen = Math.max(3, apMatch[2].length);
+      const codePrefix = apMatch[1].toUpperCase();
+      const fy = apMatch[2];
+      const targetSeq = Math.max(0, parseInt(apMatch[3], 10) || 0);
+      const padLen = Math.max(3, apMatch[3].length);
       let candidate = targetSeq + 1;
-      while (usedLowerSet.has(`ap/${fy}/${String(candidate).padStart(padLen, '0')}`)) {
+      while (usedLowerSet.has(`${codePrefix.toLowerCase()}/${fy}/${String(candidate).padStart(padLen, '0')}`)) {
         candidate++;
       }
-      return `AP/${fy}/${String(candidate).padStart(padLen, '0')}`;
+      return `${codePrefix}/${fy}/${String(candidate).padStart(padLen, '0')}`;
     }
 
     const trailingNumMatch = cleanTarget.match(/^(.*?)(\d+)$/);
@@ -211,34 +217,50 @@ class InvoiceModel {
       return `${basePrefix}${String(candidate).padStart(padLen, '0')}`;
     }
 
+    const cleanCode = String(fallbackPrefix || 'AP').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '') || 'AP';
     const fy = getIndianFinancialYear(fallbackIssueDate || new Date());
     let candidate = 1;
-    while (usedLowerSet.has(`ap/${fy}/${String(candidate).padStart(3, '0')}`)) {
+    while (usedLowerSet.has(`${cleanCode.toLowerCase()}/${fy}/${String(candidate).padStart(3, '0')}`)) {
       candidate++;
     }
-    return `AP/${fy}/${String(candidate).padStart(3, '0')}`;
+    return `${cleanCode}/${fy}/${String(candidate).padStart(3, '0')}`;
   }
 
   /**
-   * Generates the next sequential document number
-   * Format: AP/YYYY-YYYY/001 (Indian Financial Year: April to March, separate per doc_type)
+   * Generates the next sequential document number isolated per company profile.
+   * Format: <COMPANY_PREFIX>/YYYY-YYYY/001
    */
-  static async getNextNumber(docType = 'invoice', dateInput = new Date()) {
+  static async getNextNumber(docType = 'invoice', dateInput = new Date(), companyId = null) {
     const normalizedType = docType === 'quotation' ? 'quotation' : 'invoice';
+    const company = companyId ? await CompanyModel.getById(companyId) : await CompanyModel.get();
+    const docPrefix = company?.doc_number_prefix || CompanyModel.resolveDocPrefix(company?.company_name);
+    const resolvedCompId = company?.id ? Number(company.id) : (companyId ? Number(companyId) : null);
     const fy = getIndianFinancialYear(dateInput);
-    const prefix = `AP/${fy}/`;
+    const prefix = `${docPrefix}/${fy}/`;
     const isMock = !getDbStatus().isMySQL;
 
     if (isMock) {
-      return this.findNextAvailableNumberFromRows(normalizedType, dateInput, inMemoryStore.invoices || []);
+      return this.findNextAvailableNumberFromRows(
+        normalizedType,
+        dateInput,
+        inMemoryStore.invoices || [],
+        docPrefix,
+        resolvedCompId
+      );
     }
 
-    const rows = await query(
-      `SELECT doc_type, doc_number FROM \`invoices\`
-       WHERE doc_type = ? AND doc_number LIKE ?`,
-      [normalizedType, `${prefix}%`]
-    );
-    return this.findNextAvailableNumberFromRows(normalizedType, dateInput, rows);
+    const rows = resolvedCompId
+      ? await query(
+          `SELECT company_id, doc_type, doc_number FROM \`invoices\`
+           WHERE company_id = ? AND doc_type = ? AND doc_number LIKE ?`,
+          [resolvedCompId, normalizedType, `${prefix}%`]
+        )
+      : await query(
+          `SELECT company_id, doc_type, doc_number FROM \`invoices\`
+           WHERE doc_type = ? AND doc_number LIKE ?`,
+          [normalizedType, `${prefix}%`]
+        );
+    return this.findNextAvailableNumberFromRows(normalizedType, dateInput, rows, docPrefix, resolvedCompId);
   }
 
   /**
@@ -394,7 +416,7 @@ class InvoiceModel {
     const hasExplicitNumber = Boolean(data.doc_number && String(data.doc_number).trim());
     const docNumber = hasExplicitNumber
       ? String(data.doc_number).trim()
-      : await this.getNextNumber(docType, data.issue_date);
+      : await this.getNextNumber(docType, data.issue_date, company?.id);
 
     // Isolated Company + Bank Snapshot (when selected company exists, always populate directly from it unless overridden for bank fields)
     const snap = this.resolveCompanySnapshot(company, data);
@@ -474,11 +496,13 @@ class InvoiceModel {
       }
       if (hasExplicitNumber) {
         const duplicateMock = inMemoryStore.invoices.find(
-          i => i.doc_type === docType && String(i.doc_number || '').trim().toLowerCase() === docNumber.toLowerCase()
+          i => Number(i.company_id) === Number(newRecord.company_id) &&
+               i.doc_type === docType &&
+               String(i.doc_number || '').trim().toLowerCase() === docNumber.toLowerCase()
         );
         if (duplicateMock) {
           const dupErr = new Error(
-            `${docType === 'quotation' ? 'Quotation' : 'Invoice'} number "${docNumber}" already exists. Please use a different number or edit the existing record.`
+            `${docType === 'quotation' ? 'Quotation' : 'Invoice'} number "${docNumber}" already exists for this company. Please use a different number or edit the existing record.`
           );
           dupErr.statusCode = 400;
           throw dupErr;
@@ -493,13 +517,18 @@ class InvoiceModel {
     }
 
     if (hasExplicitNumber) {
-      const existingDup = await query(
-        'SELECT id FROM `invoices` WHERE doc_type = ? AND LOWER(doc_number) = LOWER(?) LIMIT 1',
-        [docType, docNumber]
-      );
+      const existingDup = newRecord.company_id
+        ? await query(
+            'SELECT id FROM `invoices` WHERE company_id = ? AND doc_type = ? AND LOWER(doc_number) = LOWER(?) LIMIT 1',
+            [newRecord.company_id, docType, docNumber]
+          )
+        : await query(
+            'SELECT id FROM `invoices` WHERE doc_type = ? AND LOWER(doc_number) = LOWER(?) LIMIT 1',
+            [docType, docNumber]
+          );
       if (existingDup && existingDup.length > 0) {
         const dupErr = new Error(
-          `${docType === 'quotation' ? 'Quotation' : 'Invoice'} number "${docNumber}" already exists. Please use a different number or edit the existing record.`
+          `${docType === 'quotation' ? 'Quotation' : 'Invoice'} number "${docNumber}" already exists for this company. Please use a different number or edit the existing record.`
         );
         dupErr.statusCode = 400;
         throw dupErr;
@@ -551,7 +580,7 @@ class InvoiceModel {
             if (existing) return existing;
           }
           if (!data.doc_number && attempt < 3) {
-            newRecord.doc_number = await this.getNextNumber(docType, data.issue_date);
+            newRecord.doc_number = await this.getNextNumber(docType, data.issue_date, company?.id);
             continue;
           }
         }
@@ -621,7 +650,11 @@ class InvoiceModel {
       let conflictIdx = -1;
       for (let i = 0; i < list.length; i++) {
         if (Number(list[i].id) === Number(id)) continue;
-        if (list[i].doc_type === targetDocType && list[i].doc_number) {
+        if (
+          Number(list[i].company_id) === Number(merged.company_id) &&
+          list[i].doc_type === targetDocType &&
+          list[i].doc_number
+        ) {
           const lower = String(list[i].doc_number).trim().toLowerCase();
           usedLowerSet.add(lower);
           if (lower === targetDocNumber.toLowerCase()) {
@@ -632,7 +665,7 @@ class InvoiceModel {
 
       if (conflictIdx !== -1) {
         const conflictRow = list[conflictIdx];
-        const reassignedNum = this.findReassignmentNumber(targetDocNumber, usedLowerSet, conflictRow.issue_date);
+        const reassignedNum = this.findReassignmentNumber(targetDocNumber, usedLowerSet, conflictRow.issue_date, company?.doc_number_prefix);
         reassignedConflict = {
           id: conflictRow.id,
           from: conflictRow.doc_number,
@@ -671,10 +704,15 @@ class InvoiceModel {
     }
 
     const reassignedConflict = await withTransaction(async (txQuery) => {
-      const otherRows = await txQuery(
-        'SELECT id, doc_number, issue_date FROM `invoices` WHERE doc_type = ? AND id != ?',
-        [targetDocType, Number(id)]
-      );
+      const otherRows = merged.company_id
+        ? await txQuery(
+            'SELECT id, doc_number, issue_date FROM `invoices` WHERE company_id = ? AND doc_type = ? AND id != ?',
+            [Number(merged.company_id), targetDocType, Number(id)]
+          )
+        : await txQuery(
+            'SELECT id, doc_number, issue_date FROM `invoices` WHERE doc_type = ? AND id != ?',
+            [targetDocType, Number(id)]
+          );
 
       let conflictInfo = null;
       const usedLowerSet = new Set([targetDocNumber.toLowerCase()]);
@@ -690,7 +728,7 @@ class InvoiceModel {
       }
 
       if (conflictRow) {
-        const reassignedNum = this.findReassignmentNumber(targetDocNumber, usedLowerSet, conflictRow.issue_date);
+        const reassignedNum = this.findReassignmentNumber(targetDocNumber, usedLowerSet, conflictRow.issue_date, company?.doc_number_prefix);
         await txQuery(
           'UPDATE `invoices` SET doc_number = ? WHERE id = ?',
           [reassignedNum, Number(conflictRow.id)]
@@ -859,7 +897,7 @@ class InvoiceModel {
     if (!quote) throw new Error('Quotation not found');
 
     const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-    const nextInvoiceNumber = await this.getNextNumber('invoice', todayStr);
+    const nextInvoiceNumber = await this.getNextNumber('invoice', todayStr, quote.company_id);
 
     const cleanedNotes = String(quote.notes || '')
       .replace(/Quotation valid for[^.\n]*\.?/gi, '')
