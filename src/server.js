@@ -22,6 +22,7 @@ const { getDbStatus } = require('./config/database');
 
 // Route imports
 const authRoutes = require('./routes/authRoutes');
+const userRoutes = require('./routes/userRoutes');
 const companyRoutes = require('./routes/companyRoutes');
 const employeeRoutes = require('./routes/employeeRoutes');
 const payrollRoutes = require('./routes/payrollRoutes');
@@ -99,6 +100,7 @@ app.use('/api', async (req, res, next) => {
 
 // Mount modular API routes (Protected routes strictly guarded by requireAuth)
 app.use('/api/auth', authRoutes);
+app.use('/api/users', requireAuth, userRoutes);
 app.use('/api/company', requireAuth, companyRoutes);
 app.use('/api/employees', requireAuth, employeeRoutes);
 app.use('/api/payroll', requireAuth, payrollRoutes);

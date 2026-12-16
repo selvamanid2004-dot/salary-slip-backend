@@ -8,6 +8,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { query } = require('../config/database');
 const sessionService = require('../services/sessionService');
+const { normalizePermissions } = require('../utils/permissions');
 const logger = require('../utils/logger');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'workpulse_enterprise_secret_key_2026';
@@ -19,7 +20,7 @@ const JWT_SECRET = process.env.JWT_SECRET || 'workpulse_enterprise_secret_key_20
  */
 async function login(req, res, next) {
   try {
-    const { username, password, deviceId, deviceName, forceLogout } = req.body;
+    const { username, password, deviceId, deviceName, forceLogout, loginType } = req.body;
 
     if (!username || !password) {
       return res.status(400).json({
@@ -47,6 +48,30 @@ async function login(req, res, next) {
       });
     }
 
+    const role = admin.role === 'super_admin' ? 'super_admin' : 'user';
+    const isActive = admin.is_active === undefined || admin.is_active === null ? true : Boolean(Number(admin.is_active));
+    if (!isActive) {
+      return res.status(403).json({
+        success: false,
+        message: 'Your user account is disabled. Please contact the Super Admin.'
+      });
+    }
+
+    if (loginType === 'super_admin' && role !== 'super_admin') {
+      return res.status(403).json({
+        success: false,
+        message: 'This login tab is only for Super Admin accounts. Please switch to User Login.'
+      });
+    }
+    if (loginType === 'user' && role === 'super_admin') {
+      return res.status(403).json({
+        success: false,
+        message: 'Super Admin accounts must sign in using the Super Admin Login tab.'
+      });
+    }
+
+    const permissions = normalizePermissions(admin.permissions, role);
+
     // Determine client IP and Device ID
     const ipAddress = req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '';
     const resolvedDeviceId = deviceId || ('dev_fallback_' + req.headers['user-agent']?.replace(/\W/g, '').substring(0, 32));
@@ -54,6 +79,7 @@ async function login(req, res, next) {
 
     // Attempt to create session enforcing single-device policy
     const sessionResult = await sessionService.createSession({
+      userId: admin.id,
       username: admin.username,
       deviceId: resolvedDeviceId,
       deviceName: resolvedDeviceName,
@@ -79,6 +105,7 @@ async function login(req, res, next) {
         id: admin.id,
         username: admin.username,
         name: admin.name || 'Administrator',
+        role,
         deviceId: sessionResult.session.deviceId,
         sessionId: sessionResult.session.tokenId
       },
@@ -86,7 +113,7 @@ async function login(req, res, next) {
       { expiresIn: '1d' } // Session-based daily token
     );
 
-    logger.info(`[Auth] Admin user '${admin.username}' logged in successfully on device '${resolvedDeviceName}'.`);
+    logger.info(`[Auth] ${role === 'super_admin' ? 'Super Admin' : 'User'} '${admin.username}' logged in successfully on device '${resolvedDeviceName}'.`);
 
     return res.json({
       success: true,
@@ -95,7 +122,10 @@ async function login(req, res, next) {
       user: {
         id: admin.id,
         username: admin.username,
-        name: admin.name || 'Administrator'
+        name: admin.name || 'Administrator',
+        role,
+        is_active: isActive,
+        permissions
       },
       session: {
         deviceId: sessionResult.session.deviceId,
@@ -184,7 +214,7 @@ async function verifyToken(req, res) {
     }
 
     // Verify user exists in database/store
-    const rows = await query('SELECT id, username, name FROM `admin_auth` WHERE id = ? LIMIT 1', [decoded.id]);
+    const rows = await query('SELECT id, username, name, role, is_active, permissions FROM `admin_auth` WHERE id = ? LIMIT 1', [decoded.id]);
     const admin = rows && rows[0];
 
     if (!admin) {
@@ -195,13 +225,26 @@ async function verifyToken(req, res) {
       });
     }
 
+    const role = admin.role === 'super_admin' ? 'super_admin' : 'user';
+    const isActive = admin.is_active === undefined || admin.is_active === null ? true : Boolean(Number(admin.is_active));
+    if (!isActive) {
+      return res.status(403).json({
+        success: false,
+        valid: false,
+        message: 'Your account has been disabled by the Super Admin.'
+      });
+    }
+
     return res.json({
       success: true,
       valid: true,
       user: {
         id: admin.id,
         username: admin.username,
-        name: admin.name
+        name: admin.name,
+        role,
+        is_active: isActive,
+        permissions: normalizePermissions(admin.permissions, role)
       }
     });
   } catch (err) {

@@ -15,7 +15,10 @@ const seedAdmin = {
   id: 1,
   username: 'admin',
   password_hash: bcrypt.hashSync('admin123', 10),
-  name: 'Administrator'
+  name: 'Administrator',
+  role: 'super_admin',
+  is_active: 1,
+  permissions: null
 };
 
 const seedCompany = {
@@ -422,6 +425,7 @@ let multiCompanyColsChecked = false;
 let vehicleTablesChecked = false;
 let companyNumberingIpoChecked = false;
 let employeeOccasionColsChecked = false;
+let userManagementColsChecked = false;
 
 function derivePrefixForMigration(name = '') {
   const clean = String(name || '').trim();
@@ -647,6 +651,54 @@ async function ensureEmployeeOccasionColumns() {
   } catch (err) {
     employeeOccasionColsChecked = false;
     logger.warn(`[MySQL] ensureEmployeeOccasionColumns check failed: ${err.message}`);
+  }
+}
+
+/**
+ * Ensures role, is_active, permissions, and created_at columns exist on admin_auth
+ * and ensures a default Super Admin exists.
+ */
+async function ensureUserManagementColumns() {
+  if (userManagementColsChecked) return;
+  const dbStatus = require('./database').getDbStatus();
+  if (!dbStatus.isMySQL) return;
+
+  try {
+    await ensureTableColumns('admin_auth', [
+      ['role', "VARCHAR(30) NOT NULL DEFAULT 'user'"],
+      ['is_active', 'TINYINT(1) NOT NULL DEFAULT 1'],
+      ['permissions', 'LONGTEXT DEFAULT NULL'],
+      ['created_at', 'TIMESTAMP DEFAULT CURRENT_TIMESTAMP']
+    ]);
+
+    const [roleCol, activeCol, permsCol] = await Promise.all([
+      query('SHOW COLUMNS FROM `admin_auth` LIKE "role"'),
+      query('SHOW COLUMNS FROM `admin_auth` LIKE "is_active"'),
+      query('SHOW COLUMNS FROM `admin_auth` LIKE "permissions"')
+    ]);
+    if (!roleCol?.length || !activeCol?.length || !permsCol?.length) {
+      throw new Error('User management columns verification failed.');
+    }
+
+    // Ensure at least one Super Admin exists (promote existing 'admin' or first row)
+    const supers = await query("SELECT id FROM `admin_auth` WHERE role = 'super_admin' LIMIT 1");
+    if (!supers || supers.length === 0) {
+      const adminRow = await query("SELECT id FROM `admin_auth` WHERE username = 'admin' LIMIT 1");
+      if (adminRow && adminRow.length > 0) {
+        await query("UPDATE `admin_auth` SET role = 'super_admin', is_active = 1 WHERE id = ?", [adminRow[0].id]);
+      } else {
+        const firstRow = await query('SELECT id FROM `admin_auth` ORDER BY id ASC LIMIT 1');
+        if (firstRow && firstRow.length > 0) {
+          await query("UPDATE `admin_auth` SET role = 'super_admin', is_active = 1 WHERE id = ?", [firstRow[0].id]);
+        }
+      }
+    }
+
+    userManagementColsChecked = true;
+    logger.info('[MySQL] Verified user management columns and Super Admin setup on admin_auth.');
+  } catch (err) {
+    userManagementColsChecked = false;
+    logger.warn(`[MySQL] ensureUserManagementColumns check failed: ${err.message}`);
   }
 }
 
@@ -1355,6 +1407,14 @@ async function _runInitializeDatabase() {
       } else {
         employeeOccasionColsChecked = true;
       }
+      if (!(await isMetaSet('user_management_v1'))) {
+        await ensureUserManagementColumns();
+        if (userManagementColsChecked) {
+          await setMeta('user_management_v1', 'true');
+        }
+      } else {
+        userManagementColsChecked = true;
+      }
       logger.info('[MySQL] Schema already initialized. Instant startup completed.');
       mysqlInitialized = true;
       return true;
@@ -1455,10 +1515,10 @@ async function _runInitializeDatabase() {
     const admins = await query('SELECT id FROM `admin_auth` LIMIT 1');
     if (!admins || admins.length === 0) {
       await query(
-        `INSERT INTO \`admin_auth\` (id, username, password_hash, name) VALUES (?, ?, ?, ?)`,
+        `INSERT INTO \`admin_auth\` (id, username, password_hash, name, role, is_active) VALUES (?, ?, ?, ?, 'super_admin', 1)`,
         [seedAdmin.id, seedAdmin.username, seedAdmin.password_hash, seedAdmin.name]
       );
-      logger.info('[MySQL] Seeded default Admin user (admin / admin123).');
+      logger.info('[MySQL] Seeded default Super Admin user (admin / admin123).');
     }
 
     // Ensure bank columns exist on company_profile
@@ -1561,6 +1621,10 @@ async function _runInitializeDatabase() {
     if (employeeOccasionColsChecked) {
       await setMeta('employee_occasion_cols_v1', 'true');
     }
+    await ensureUserManagementColumns();
+    if (userManagementColsChecked) {
+      await setMeta('user_management_v1', 'true');
+    }
     mysqlInitialized = true;
     return true;
 
@@ -1587,6 +1651,7 @@ module.exports = {
   ensureVehicleTables,
   ensureCompanyPrefixesAndIpo,
   ensureEmployeeOccasionColumns,
+  ensureUserManagementColumns,
   seedCompany,
   seedEmployees,
   seedPayrolls,
