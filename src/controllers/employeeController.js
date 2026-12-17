@@ -12,8 +12,8 @@ const logger = require('../utils/logger');
  */
 const getEmployees = async (req, res, next) => {
   try {
-    const { search, department, status } = req.query;
-    const employees = await EmployeeModel.getAll({ search, department, status });
+    const { search, department, status, location } = req.query;
+    const employees = await EmployeeModel.getAll({ search, department, status, location });
     res.json({
       success: true,
       count: employees.length,
@@ -91,6 +91,19 @@ const updateEmployee = async (req, res, next) => {
         success: false,
         message: `Employee with ID ${id} not found`
       });
+    }
+
+    const { employee_code } = req.body;
+
+    // Check duplicate employee code on update (excluding current employee)
+    if (employee_code) {
+      const duplicateCode = await EmployeeModel.getByCode(employee_code);
+      if (duplicateCode && Number(duplicateCode.id) !== Number(id)) {
+        return res.status(400).json({
+          success: false,
+          message: `Employee code '${employee_code}' is already assigned to another employee`
+        });
+      }
     }
 
     const updated = await EmployeeModel.update(id, req.body);

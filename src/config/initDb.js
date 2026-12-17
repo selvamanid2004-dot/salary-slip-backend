@@ -426,6 +426,7 @@ let vehicleTablesChecked = false;
 let companyNumberingIpoChecked = false;
 let employeeOccasionColsChecked = false;
 let userManagementColsChecked = false;
+let employeeLocationColChecked = false;
 
 function derivePrefixForMigration(name = '') {
   const clean = String(name || '').trim();
@@ -651,6 +652,32 @@ async function ensureEmployeeOccasionColumns() {
   } catch (err) {
     employeeOccasionColsChecked = false;
     logger.warn(`[MySQL] ensureEmployeeOccasionColumns check failed: ${err.message}`);
+  }
+}
+
+/**
+ * Ensures location column exists on the employees table.
+ */
+async function ensureEmployeeLocationColumn() {
+  if (employeeLocationColChecked) return;
+  const dbStatus = require('./database').getDbStatus();
+  if (!dbStatus.isMySQL) return;
+
+  try {
+    await ensureTableColumns('employees', [
+      ['location', "VARCHAR(100) DEFAULT ''"]
+    ]);
+
+    const locCol = await query('SHOW COLUMNS FROM `employees` LIKE "location"');
+    if (!locCol?.length) {
+      throw new Error('Employee location column verification failed.');
+    }
+
+    employeeLocationColChecked = true;
+    logger.info('[MySQL] Verified location column on employees table.');
+  } catch (err) {
+    employeeLocationColChecked = false;
+    logger.warn(`[MySQL] ensureEmployeeLocationColumn check failed: ${err.message}`);
   }
 }
 
@@ -1415,6 +1442,14 @@ async function _runInitializeDatabase() {
       } else {
         userManagementColsChecked = true;
       }
+      if (!(await isMetaSet('employee_location_col_v1'))) {
+        await ensureEmployeeLocationColumn();
+        if (employeeLocationColChecked) {
+          await setMeta('employee_location_col_v1', 'true');
+        }
+      } else {
+        employeeLocationColChecked = true;
+      }
       logger.info('[MySQL] Schema already initialized. Instant startup completed.');
       mysqlInitialized = true;
       return true;
@@ -1625,6 +1660,10 @@ async function _runInitializeDatabase() {
     if (userManagementColsChecked) {
       await setMeta('user_management_v1', 'true');
     }
+    await ensureEmployeeLocationColumn();
+    if (employeeLocationColChecked) {
+      await setMeta('employee_location_col_v1', 'true');
+    }
     mysqlInitialized = true;
     return true;
 
@@ -1652,6 +1691,7 @@ module.exports = {
   ensureCompanyPrefixesAndIpo,
   ensureEmployeeOccasionColumns,
   ensureUserManagementColumns,
+  ensureEmployeeLocationColumn,
   seedCompany,
   seedEmployees,
   seedPayrolls,

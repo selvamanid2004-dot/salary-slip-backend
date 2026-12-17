@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS `employees` (
   `gender` ENUM('Male', 'Female', 'Other') DEFAULT 'Male',
   `designation` VARCHAR(100) NOT NULL,
   `department` VARCHAR(100) NOT NULL,
+  `location` VARCHAR(100) DEFAULT '',
   `date_of_joining` DATE NOT NULL,
   `employment_type` ENUM('Full-Time', 'Part-Time', 'Contract', 'Intern') DEFAULT 'Full-Time',
   `status` ENUM('Active', 'Inactive', 'On-Leave', 'Terminated') DEFAULT 'Active',

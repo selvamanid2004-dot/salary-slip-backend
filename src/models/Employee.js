@@ -37,9 +37,10 @@ function normalizeDateOnly(val) {
 
 function normalizeEmployee(emp) {
   if (!emp) return null;
-  const employee_name = emp.employee_name || `${emp.first_name || ''} ${emp.last_name || ''}`.trim() || 'Employee';
+  const employee_name = (emp.employee_name || `${emp.first_name || ''} ${emp.last_name || ''}`.trim() || 'Employee').replace(/\s+/g, ' ');
   const role = emp.role || emp.designation || 'Staff';
-  const department = emp.department || 'Engineering';
+  const department = emp.department || 'Operations';
+  const location = String(emp.location || '').trim();
   const basic_salary = Number(emp.basic_salary) || 0;
   const hra = Number(emp.hra !== undefined ? emp.hra : emp.rent_allowance) || 0;
   const conveyance_allowance = Number(emp.conveyance_allowance !== undefined ? emp.conveyance_allowance : emp.medical_allowance) || 0;
@@ -55,6 +56,7 @@ function normalizeEmployee(emp) {
     role,
     designation: role,
     department,
+    location,
     date_of_birth,
     wedding_anniversary,
     basic_salary,
@@ -70,7 +72,7 @@ class EmployeeModel {
   /**
    * Retrieves all employees with optional filters
    */
-  static async getAll({ search = '', role = '', status = '' } = {}) {
+  static async getAll({ search = '', role = '', status = '', location = '', department = '' } = {}) {
     const isMock = !getDbStatus().isMySQL;
 
     if (isMock) {
@@ -82,11 +84,18 @@ class EmployeeModel {
           const code = (e.employee_code || '').toLowerCase();
           const r = (e.role || e.designation || '').toLowerCase();
           const d = (e.department || '').toLowerCase();
-          return name.includes(q) || code.includes(q) || r.includes(q) || d.includes(q);
+          const loc = (e.location || '').toLowerCase();
+          return name.includes(q) || code.includes(q) || r.includes(q) || d.includes(q) || loc.includes(q);
         });
       }
       if (role) {
         results = results.filter(e => (e.role || e.designation) === role);
+      }
+      if (department) {
+        results = results.filter(e => (e.department || '').toLowerCase() === department.toLowerCase());
+      }
+      if (location) {
+        results = results.filter(e => (e.location || '').toLowerCase() === location.toLowerCase());
       }
       return results.map(normalizeEmployee);
     }
@@ -95,14 +104,22 @@ class EmployeeModel {
     const params = [];
 
     if (search) {
-      sql += ' AND (first_name LIKE ? OR last_name LIKE ? OR employee_code LIKE ? OR designation LIKE ? OR department LIKE ?)';
+      sql += ' AND (first_name LIKE ? OR last_name LIKE ? OR employee_code LIKE ? OR designation LIKE ? OR department LIKE ? OR location LIKE ?)';
       const term = `%${search}%`;
-      params.push(term, term, term, term, term);
+      params.push(term, term, term, term, term, term);
     }
 
     if (role) {
       sql += ' AND designation = ?';
       params.push(role);
+    }
+    if (department) {
+      sql += ' AND LOWER(department) = LOWER(?)';
+      params.push(department);
+    }
+    if (location) {
+      sql += ' AND LOWER(location) = LOWER(?)';
+      params.push(location);
     }
 
     sql += ' ORDER BY id DESC';
@@ -143,9 +160,11 @@ class EmployeeModel {
    */
   static async create(data) {
     const isMock = !getDbStatus().isMySQL;
-    const employee_name = (data.employee_name || `${data.first_name || ''} ${data.last_name || ''}`).trim();
-    const role = data.role || data.designation || '';
-    const department = (data.department || 'Engineering').trim();
+    const employee_code = String(data.employee_code || '').trim().toUpperCase();
+    const employee_name = (data.employee_name || `${data.first_name || ''} ${data.last_name || ''}`).replace(/\s+/g, ' ').trim();
+    const role = (data.role || data.designation || '').trim();
+    const department = (data.department || 'Operations').trim();
+    const location = String(data.location || '').trim();
     const basic_salary = Number(data.basic_salary) || 0;
     const hra = Number(data.hra !== undefined ? data.hra : data.rent_allowance) || 0;
     const conveyance_allowance = Number(data.conveyance_allowance !== undefined ? data.conveyance_allowance : data.medical_allowance) || 0;
@@ -162,7 +181,7 @@ class EmployeeModel {
 
       const newEmployee = {
         id: nextId,
-        employee_code: data.employee_code,
+        employee_code,
         employee_name,
         first_name: firstName,
         last_name: lastName,
@@ -172,6 +191,7 @@ class EmployeeModel {
         role,
         designation: role,
         department,
+        location,
         basic_salary,
         hra,
         rent_allowance: hra,
@@ -187,21 +207,24 @@ class EmployeeModel {
 
     const sql = `
       INSERT INTO \`employees\` (
-        employee_code, first_name, last_name, email, designation, department,
+        employee_code, first_name, last_name, email, designation, department, location,
         date_of_joining, date_of_birth, wedding_anniversary,
         basic_salary, hra, conveyance_allowance
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
 
-    const dummyEmail = `${data.employee_code.toLowerCase()}@company.local`;
+    const dummyEmail = data.email && String(data.email).trim()
+      ? String(data.email).trim().toLowerCase()
+      : `${employee_code.toLowerCase()}@company.local`;
 
     const result = await query(sql, [
-      data.employee_code,
+      employee_code,
       firstName,
       lastName,
       dummyEmail,
       role,
       department,
+      location,
       data.date_of_joining,
       date_of_birth,
       wedding_anniversary,
@@ -221,9 +244,11 @@ class EmployeeModel {
     if (!existing) return null;
 
     const isMock = !getDbStatus().isMySQL;
-    const employee_name = data.employee_name !== undefined ? data.employee_name.trim() : existing.employee_name;
-    const role = data.role !== undefined ? data.role : (data.designation !== undefined ? data.designation : existing.role);
-    const department = data.department !== undefined ? data.department.trim() : (existing.department || 'Engineering');
+    const employee_code = data.employee_code !== undefined ? String(data.employee_code).trim().toUpperCase() : existing.employee_code;
+    const employee_name = data.employee_name !== undefined ? data.employee_name.replace(/\s+/g, ' ').trim() : existing.employee_name;
+    const role = data.role !== undefined ? data.role.trim() : (data.designation !== undefined ? data.designation.trim() : existing.role);
+    const department = data.department !== undefined ? data.department.trim() : (existing.department || 'Operations');
+    const location = data.location !== undefined ? String(data.location).trim() : (existing.location || '');
     const basic_salary = data.basic_salary !== undefined ? Number(data.basic_salary) : existing.basic_salary;
     const hra = data.hra !== undefined ? Number(data.hra) : (data.rent_allowance !== undefined ? Number(data.rent_allowance) : existing.hra);
     const conveyance_allowance = data.conveyance_allowance !== undefined ? Number(data.conveyance_allowance) : (data.medical_allowance !== undefined ? Number(data.medical_allowance) : existing.conveyance_allowance);
@@ -236,7 +261,7 @@ class EmployeeModel {
 
     if (isMock) {
       Object.assign(existing, {
-        employee_code: data.employee_code !== undefined ? data.employee_code : existing.employee_code,
+        employee_code,
         employee_name,
         first_name: firstName,
         last_name: lastName,
@@ -246,6 +271,7 @@ class EmployeeModel {
         role,
         designation: role,
         department,
+        location,
         basic_salary,
         hra,
         rent_allowance: hra,
@@ -259,18 +285,19 @@ class EmployeeModel {
 
     const sql = `
       UPDATE \`employees\` SET
-        employee_code = ?, first_name = ?, last_name = ?, designation = ?, department = ?,
+        employee_code = ?, first_name = ?, last_name = ?, designation = ?, department = ?, location = ?,
         date_of_joining = ?, date_of_birth = ?, wedding_anniversary = ?,
         basic_salary = ?, hra = ?, conveyance_allowance = ?
       WHERE id = ?
     `;
 
     await query(sql, [
-      data.employee_code !== undefined ? data.employee_code : existing.employee_code,
+      employee_code,
       firstName,
       lastName,
       role,
       department,
+      location,
       date_of_joining,
       date_of_birth,
       wedding_anniversary,
