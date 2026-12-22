@@ -1296,19 +1296,23 @@ async function _runInitializeDatabase() {
       \`created_at\` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`);
 
-    // Helper functions for metadata flags
-    const isMetaSet = async (key) => {
-      try {
-        const rows = await query('SELECT meta_value FROM `system_meta` WHERE meta_key = ? LIMIT 1', [key]);
-        return rows && rows.length > 0;
-      } catch {
-        return false;
+    // Load all metadata flags in ONE query instead of 16 sequential round-trips
+    const metaKeySet = new Set();
+    try {
+      const metaRows = await query('SELECT meta_key FROM `system_meta`');
+      for (const r of metaRows || []) {
+        if (r?.meta_key) metaKeySet.add(r.meta_key);
       }
-    };
+    } catch {
+      // Fallback safely to empty set
+    }
+
+    const isMetaSet = async (key) => metaKeySet.has(key);
 
     const setMeta = async (key, val = 'true') => {
       try {
         await query('INSERT INTO `system_meta` (meta_key, meta_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE meta_value = ?', [key, val, val]);
+        metaKeySet.add(key);
       } catch (e) {
         logger.debug(`[Init] setMeta error: ${e.message}`);
       }

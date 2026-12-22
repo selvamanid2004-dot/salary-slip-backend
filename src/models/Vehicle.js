@@ -327,7 +327,18 @@ class VehicleModel {
    * Computes fleet counts and prioritized automatic service & insurance expiry reminders.
    */
   static async getSummary({ company_id = '' } = {}) {
-    const vehicles = await this.getAll({ company_id });
+    await this.ensureReady();
+    const isMock = !getDbStatus().isMySQL;
+    let rawVehicles = [];
+    if (isMock) {
+      rawVehicles = [...(inMemoryStore.vehicles || [])];
+    } else {
+      rawVehicles = await query('SELECT * FROM `vehicles` ORDER BY id DESC');
+    }
+    if (company_id && company_id !== 'all') {
+      rawVehicles = rawVehicles.filter(v => Number(v.company_id) === Number(company_id));
+    }
+    const vehicles = rawVehicles.map(v => enrichVehicle(v, []));
     let availableCount = 0;
     let inUseCount = 0;
     let underServiceCount = 0;
