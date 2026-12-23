@@ -74,27 +74,27 @@ const IT_SERVICES_CATALOG = [
 const PRODUCTS_CATALOG = [
   {
     title: 'Premium Wooden Diary Gift Combo',
-    sac_code: '',
+    sac_code: '4820',
     description: ''
   },
   {
     title: 'Premium Diary Gift Combo – Blue',
-    sac_code: '',
+    sac_code: '4820',
     description: ''
   },
   {
     title: 'Premium Diary Gift Combo – Brown',
-    sac_code: '',
+    sac_code: '4820',
     description: ''
   },
   {
     title: 'Premium Diary Gift Combo – Black',
-    sac_code: '',
+    sac_code: '4820',
     description: ''
   },
   {
     title: 'Premium Wooden Finished Frame Calendar',
-    sac_code: '',
+    sac_code: '4910',
     description: ''
   },
   {
@@ -212,12 +212,47 @@ function formatCustomerNameWithMr(rawName) {
   return `MR. ${formattedWords.join(' ')}`;
 }
 
-function resolveServiceSacCode(item) {
-  const itemType = String(item?.item_type || '').trim().toLowerCase() === 'product' ? 'product' : 'service';
+function resolveProductHsnCode(item) {
   const currentSac = item?.sac_code !== undefined && item?.sac_code !== null && String(item.sac_code).trim() !== ''
     ? String(item.sac_code).trim()
     : '';
-  if (itemType === 'product') return currentSac;
+  const combinedText = `${item?.service_title || ''} ${item?.title || ''} ${item?.product_name || ''} ${item?.description || ''}`
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+
+  const hasDiary = /diar(?:y|ies)|dair(?:y|ies)/i.test(combinedText);
+  const hasCalendar = /cal[ae]nd(?:[ae]r?)|cal[ae]nt[ae]r/i.test(combinedText);
+
+  let autoHsn = '';
+  if (hasDiary && hasCalendar) {
+    autoHsn = '4820, 4910';
+  } else if (hasDiary) {
+    autoHsn = '4820';
+  } else if (hasCalendar) {
+    autoHsn = '4910';
+  }
+
+  // Replace empty codes or misplaced IT service SAC codes (9983xx) with the product HSN
+  if (!currentSac || /^9983/i.test(currentSac)) {
+    return autoHsn;
+  }
+  // If a combined diary + calendar item only stored a single partial HSN, normalize to both
+  if (autoHsn === '4820, 4910' && (currentSac === '4820' || currentSac === '4910')) {
+    return autoHsn;
+  }
+  return currentSac;
+}
+
+function resolveServiceSacCode(item) {
+  const itemType = String(item?.item_type || '').trim().toLowerCase() === 'product' ? 'product' : 'service';
+  if (itemType === 'product') {
+    return resolveProductHsnCode(item);
+  }
+
+  const currentSac = item?.sac_code !== undefined && item?.sac_code !== null && String(item.sac_code).trim() !== ''
+    ? String(item.sac_code).trim()
+    : '';
 
   const title = String(item?.service_title || item?.title || item?.product_name || '')
     .trim()
@@ -557,6 +592,7 @@ module.exports = {
   normalizeAdditionalCharges,
   calculateInvoiceFinancials,
   formatCustomerNameWithMr,
-  resolveServiceSacCode
+  resolveServiceSacCode,
+  resolveProductHsnCode
 };
 

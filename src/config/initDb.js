@@ -10,6 +10,7 @@ const path = require('path');
 const bcrypt = require('bcryptjs');
 const { initDatabasePool, ensureMySQLConnection, query, inMemoryStore, getDbStatus } = require('./database');
 const logger = require('../utils/logger');
+const { resolveProductHsnCode } = require('../services/billingCalculator');
 
 const seedAdmin = {
   id: 1,
@@ -1233,6 +1234,59 @@ async function ensureInvoiceRoundOffColumn() {
   }
 }
 
+let productHsnBackfillChecked = false;
+
+/**
+ * Ensures all existing product items in invoices and quotations have standard HSN codes
+ * (4820 for Diaries, 4910 for Calendars, 4820, 4910 for combined items) without modifying totals.
+ */
+async function ensureProductHsnBackfill() {
+  if (productHsnBackfillChecked) return;
+  const dbStatus = require('./database').getDbStatus();
+  if (!dbStatus.isMySQL) return;
+
+  try {
+    const rows = await query('SELECT id, items FROM `invoices`');
+    let updatedCount = 0;
+
+    for (const row of rows || []) {
+      let items = [];
+      try {
+        items = typeof row.items === 'string' ? JSON.parse(row.items) : (row.items || []);
+      } catch {
+        continue;
+      }
+      if (!Array.isArray(items) || items.length === 0) continue;
+
+      let changed = false;
+      const nextItems = items.map((it) => {
+        if (String(it?.item_type || '').trim().toLowerCase() !== 'product') {
+          return it;
+        }
+        const resolvedHsn = resolveProductHsnCode(it);
+        const existingSac = it?.sac_code !== undefined && it?.sac_code !== null ? String(it.sac_code).trim() : '';
+        if (resolvedHsn !== existingSac) {
+          changed = true;
+          return { ...it, sac_code: resolvedHsn };
+        }
+        return it;
+      });
+
+      if (changed) {
+        await query('UPDATE `invoices` SET `items` = ? WHERE `id` = ?', [JSON.stringify(nextItems), row.id]);
+        updatedCount++;
+      }
+    }
+
+    if (updatedCount > 0) {
+      logger.info(`[MySQL] Backfilled product HSN codes across ${updatedCount} document(s).`);
+    }
+    productHsnBackfillChecked = true;
+  } catch (err) {
+    logger.warn(`[MySQL] ensureProductHsnBackfill check failed: ${err.message}`);
+  }
+}
+
 let inMemorySeeded = false;
 let mysqlInitialized = false;
 
@@ -1454,6 +1508,14 @@ async function _runInitializeDatabase() {
       } else {
         employeeLocationColChecked = true;
       }
+      if (!(await isMetaSet('product_hsn_backfill_v1'))) {
+        await ensureProductHsnBackfill();
+        if (productHsnBackfillChecked) {
+          await setMeta('product_hsn_backfill_v1', 'true');
+        }
+      } else {
+        productHsnBackfillChecked = true;
+      }
       logger.info('[MySQL] Schema already initialized. Instant startup completed.');
       mysqlInitialized = true;
       return true;
@@ -1668,6 +1730,10 @@ async function _runInitializeDatabase() {
     if (employeeLocationColChecked) {
       await setMeta('employee_location_col_v1', 'true');
     }
+    await ensureProductHsnBackfill();
+    if (productHsnBackfillChecked) {
+      await setMeta('product_hsn_backfill_v1', 'true');
+    }
     mysqlInitialized = true;
     return true;
 
@@ -1696,6 +1762,7 @@ module.exports = {
   ensureEmployeeOccasionColumns,
   ensureUserManagementColumns,
   ensureEmployeeLocationColumn,
+  ensureProductHsnBackfill,
   seedCompany,
   seedEmployees,
   seedPayrolls,

@@ -62,10 +62,16 @@ function generateInvoiceHtml(invoice, company) {
     ...it,
     sac_code: resolveServiceSacCode({ ...it, item_type: 'service' })
   }));
-  const productItems = items.filter(it => it.item_type === 'product');
+  const productItems = items
+    .filter(it => it.item_type === 'product')
+    .map(it => ({
+      ...it,
+      sac_code: resolveServiceSacCode({ ...it, item_type: 'product' })
+    }));
   const hasServices = serviceItems.length > 0;
   const hasProducts = productItems.length > 0;
   const showServiceSacCol = isGst || serviceItems.some(it => Boolean(it.sac_code));
+  const showProductHsnCol = isGst || productItems.some(it => Boolean(it.sac_code));
   const formattedClientName = formatCustomerNameWithMr(invoice.client_name);
   const billingSectionTitle = hasServices && hasProducts
     ? 'Services & Products Billing'
@@ -128,7 +134,8 @@ function generateInvoiceHtml(invoice, company) {
         <thead>
           <tr>
             <th style="width: 6%;" class="text-center">#</th>
-            <th style="width: 58%;">Product Description</th>
+            <th style="width: ${showProductHsnCol ? '44%' : '58%'};">Product Description</th>
+            ${showProductHsnCol ? `<th style="width: 14%; font-family: 'Times New Roman', Times, serif;" class="text-center">HSN Code</th>` : ''}
             <th style="width: 10%;" class="text-center">Qty</th>
             <th style="width: 12%;" class="text-right">Price</th>
             <th style="width: 14%;" class="text-right">Total</th>
@@ -150,6 +157,7 @@ function generateInvoiceHtml(invoice, company) {
                 <div class="service-name">${escapeHtml(item.service_title || item.product_name || item.title)}</div>
                 ${item.description ? `<div class="service-desc">${escapeHtml(item.description)}</div>` : ''}
               </td>
+              ${showProductHsnCol ? `<td class="text-center" style="font-family: 'Times New Roman', Times, serif;"><span class="sac-badge" style="white-space: nowrap;">${escapeHtml(item.sac_code || '—')}</span></td>` : ''}
               <td class="text-center">${pQty}</td>
               <td class="text-right">${formatCurrency(pRate, currencySymbol)}</td>
               <td class="text-right" style="font-weight: 700; color: #111827;">${formatCurrency(pAmount, currencySymbol)}</td>
